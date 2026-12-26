@@ -1,0 +1,26 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "dev.iridis.shaderpack.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "client": [
+    "ChunkSectionsToRenderAccessor",
+    "ChunkSectionsToRenderMixin",
+    "DrawIndirectAccessor",
+    "FeaturePreparedFrameMixin",
+    "FeaturePreparedGroupMixin",
+    "FluidRendererMixin",
+    "GameRendererShaderMixin",
+    "GuiKeybindsMixin",
+    "LevelRendererTerrainMixin",
+    "ModelBlockRendererMixin",
+    "OptionsKeyMappingsMixin",
+    "SectionBufferBuilderMixin",
+    "TextureAtlasAccessor",
+    "VideoSettingsScreenMixin",
+    "WeatherEffectRendererMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

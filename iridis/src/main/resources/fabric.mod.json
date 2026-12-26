@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "iridis",
+  "version": "${version}",
+  "name": "Iridis",
+  "description": "Iris & OptiFine shaderpack loader for Apple Silicon built on Rhodium Core Native Metal 4.0, featuring GLSL -> SPIR-V -> MSL, MetalFX Temporal/Spatial upscaling, Frame Generation 2x, Compute/SSBO, and LabPBR.",
+  "authors": [
+    "Nero2201"
+  ],
+  "contact": {
+    "homepage": "https://modrinth.com/mod/iridis-shaders",
+    "sources": "https://github.com/Nero2201/rhodium-core-iridis",
+    "issues": "https://github.com/Nero2201/rhodium-core-iridis/issues"
+  },
+  "license": "Apache-2.0",
+  "icon": "assets/iridis/icon.png",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "dev.iridis.shaderpack.IridisShaderpackMod"
+    ]
+  },
+  "mixins": [
+    "iridis.mixins.json"
+  ],
+  "depends": {
+    "fabricloader": ">=${loader_version}",
+    "minecraft": "~${minecraft_version}",
+    "rhodium-core": ">=${mod_version}",
+    "java": ">=25"
+  },
+  "breaks": {
+    "iris": "*"
+  },
+  "custom": {
+    "modmenu": {
+      "links": {
+        "modmenu.modrinth": "https://modrinth.com/mod/iridis-shaders"
+      }
+    }
+  }
+}

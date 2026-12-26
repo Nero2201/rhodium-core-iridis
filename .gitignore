@@ -1,0 +1,28 @@
+# Gradle & build outputs
+.gradle/
+build/
+**/build/
+out/
+dist/
+run/
+**/run/
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.DS_Store
+
+# Native build artifacts
+*.dylib
+*.o
+*.air
+*.metallib
+
+# Runtime caches & generated release JARs (publish JARs via GitHub Releases / Modrinth)
+rhodium-core-cache/
+iridis-cache/
+logs/
+**/logs/
+crash-reports/
+release/modrinth/jars/*.jar

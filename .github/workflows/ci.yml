@@ -1,0 +1,71 @@
+name: Build & Verify
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build Native Metal 4.0 & Fabric JARs (macOS arm64)
+    runs-on: macos-26
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Inspect Apple Silicon & macOS SDK toolchain
+        run: |
+          uname -a
+          sw_vers
+          clang --version
+          xcrun --show-sdk-path
+          xcrun --show-sdk-version
+
+      - name: Set up Java 25 (ARM64)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          architecture: arm64
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build & test all modules
+        env:
+          MTL_DEBUG_LAYER: "1"
+        run: |
+          chmod +x ./gradlew
+          ./gradlew build --stacktrace -Porg.gradle.java.installations.paths="$JAVA_HOME"
+
+      - name: Verify packaged native dylib & Fabric metadata
+        run: |
+          RHODIUM_JAR=$(ls rhodium-core/build/libs/rhodium-core-*.jar | grep -v sources | head -n 1)
+          IRIDIS_JAR=$(ls iridis/build/libs/iridis-*.jar | grep -v sources | head -n 1)
+          echo "Rhodium Core JAR: $RHODIUM_JAR"
+          echo "Iridis JAR:       $IRIDIS_JAR"
+
+          unzip -l "$RHODIUM_JAR" | grep -q "natives/macos-arm64/librhodium_metal.dylib"
+          unzip -l "$RHODIUM_JAR" | grep -q "rhodium-core.mixins.json"
+          unzip -l "$RHODIUM_JAR" | grep -q "assets/rhodium-core/icon.png"
+          unzip -l "$IRIDIS_JAR"  | grep -q "META-INF/jars/iridis-iris-api-"
+
+          lipo -archs rhodium-core/build/natives/natives/macos-arm64/librhodium_metal.dylib | grep -q "arm64"
+          echo "All JAR & arm64 native bridge checks passed."
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: rhodium-core-iridis-jars
+          retention-days: 14
+          path: |
+            rhodium-core/build/libs/rhodium-core-*.jar
+            iridis/build/libs/iridis-*.jar

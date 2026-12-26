@@ -1,0 +1,123 @@
+plugins {
+    id 'net.fabricmc.fabric-loom'
+}
+
+group = 'dev.rhodium'
+
+base {
+    archivesName = 'rhodium-core'
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:${project.minecraft_version}"
+    implementation "net.fabricmc:fabric-loader:${project.loader_version}"
+    compileOnly "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+
+    testImplementation "org.junit.jupiter:junit-jupiter:${project.junit_version}"
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+def nativeSrcDir = file('src/main/native')
+def nativeOutDir = layout.buildDirectory.dir('natives')
+def nativeDylib = nativeOutDir.map { it.file('natives/macos-arm64/librhodium_metal.dylib') }
+
+tasks.register('compileNative', Exec) {
+    group = 'build'
+    description = 'Compiles the native Objective-C Apple Metal bridge (librhodium_metal.dylib) for Apple Silicon.'
+
+    def sources = fileTree(nativeSrcDir) {
+        include '*.m'
+    }
+    def headers = fileTree(nativeSrcDir) {
+        include '*.h'
+    }
+
+    inputs.files(sources, headers)
+    outputs.file(nativeDylib)
+
+    onlyIf {
+        System.getProperty('os.name', '').startsWith('Mac')
+    }
+
+    doFirst {
+        def outFile = nativeDylib.get().asFile
+        outFile.parentFile.mkdirs()
+        def srcPaths = sources.files.sort { it.name }.collect { it.absolutePath }
+        commandLine([
+            'clang',
+            '-dynamiclib',
+            '-fobjc-arc',
+            '-O2',
+            '-Wall',
+            '-Wextra',
+            '-Wno-unused-parameter',
+            '-arch', 'arm64',
+            '-mmacosx-version-min=14.0',
+            '-install_name', '@rpath/librhodium_metal.dylib',
+            '-I', nativeSrcDir.absolutePath,
+            '-framework', 'Metal',
+            '-weak_framework', 'MetalFX',
+            '-framework', 'QuartzCore',
+            '-framework', 'Foundation',
+            '-framework', 'AppKit',
+            '-framework', 'CoreGraphics',
+            '-framework', 'CoreVideo',
+            '-o', outFile.absolutePath
+        ] + srcPaths)
+    }
+}
+
+processResources {
+    dependsOn 'compileNative'
+    from(nativeOutDir)
+    inputs.property 'version', project.version
+    inputs.property 'minecraft_version', project.minecraft_version
+    inputs.property 'loader_version', project.loader_version
+
+    filesMatching('fabric.mod.json') {
+        expand(
+            version: project.version,
+            minecraft_version: project.minecraft_version,
+            loader_version: project.loader_version
+        )
+    }
+}
+
+jar {
+    from(rootProject.file('LICENSE')) { into 'META-INF' }
+    from(rootProject.file('NOTICE')) { into 'META-INF' }
+    from(rootProject.file('LICENSES')) { into 'META-INF/LICENSES' }
+}
+
+tasks.named('test') {
+    dependsOn 'compileNative'
+    systemProperty 'rhodium.native.path', nativeDylib.get().asFile.absolutePath
+}
+
+loom {
+    runs {
+        client {
+            vmArg '-Xmx4G'
+            vmArg '--enable-native-access=ALL-UNNAMED'
+            if (project.hasProperty('rhodium.verifyFrame')) {
+                vmArg '-Drhodium.verifyFrame=true'
+            }
+            if (project.hasProperty('rhodium.verifyFrameOut')) {
+                vmArg "-Drhodium.verifyFrameOut=${project.property('rhodium.verifyFrameOut')}"
+            }
+            if (project.hasProperty('rhodium.bench')) {
+                vmArg '-Drhodium.bench=true'
+            }
+            if (project.hasProperty('rhodium.benchWindows')) {
+                vmArg "-Drhodium.benchWindows=${project.property('rhodium.benchWindows')}"
+            }
+            if (project.hasProperty('rhodium.api')) {
+                vmArg "-Drhodium.api=${project.property('rhodium.api')}"
+            }
+            if (project.hasProperty('quickPlayWorld')) {
+                programArg '--quickPlaySingleplayer'
+                programArg project.property('quickPlayWorld').toString()
+            }
+        }
+    }
+}

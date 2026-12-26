@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "iridis-iris-api",
+  "version": "${version}",
+  "name": "Iridis Iris API",
+  "description": "Clean-room Apache-2.0 implementation of the public Iris v0 API for mod interoperability.",
+  "authors": ["Nero2201"],
+  "license": "Apache-2.0",
+  "environment": "client",
+  "custom": {
+    "fabric-loom:generated": true
+  },
+  "depends": {
+    "fabricloader": ">=${loader_version}",
+    "minecraft": "~${minecraft_version}",
+    "java": ">=25"
+  }
+}

@@ -1,0 +1,83 @@
+plugins {
+    id 'net.fabricmc.fabric-loom'
+}
+
+base {
+    archivesName = 'iridis'
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:${project.minecraft_version}"
+    implementation "net.fabricmc:fabric-loader:${project.loader_version}"
+    compileOnly "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+
+    // Iridis builds strictly on top of the standalone Rhodium Core Metal backend mod.
+    implementation project(':rhodium-core')
+    implementation project(':iridis-iris-api')
+    include project(':iridis-iris-api')
+
+    testImplementation "org.junit.jupiter:junit-jupiter:${project.junit_version}"
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+processResources {
+    inputs.property 'version', project.version
+    inputs.property 'mod_version', project.mod_version
+    inputs.property 'minecraft_version', project.minecraft_version
+    inputs.property 'loader_version', project.loader_version
+
+    filesMatching('fabric.mod.json') {
+        expand(
+            version: project.version,
+            mod_version: project.mod_version,
+            minecraft_version: project.minecraft_version,
+            loader_version: project.loader_version
+        )
+    }
+}
+
+jar {
+    from(rootProject.file('LICENSE')) { into 'META-INF' }
+    from(rootProject.file('NOTICE')) { into 'META-INF' }
+    from(rootProject.file('LICENSES')) { into 'META-INF/LICENSES' }
+}
+
+tasks.named('test') {
+    dependsOn ':rhodium-core:compileNative'
+    systemProperty 'rhodium.native.path',
+        project(':rhodium-core').layout.buildDirectory.file('natives/natives/macos-arm64/librhodium_metal.dylib').get().asFile.absolutePath
+}
+
+loom {
+    runs {
+        client {
+            vmArg '-Xmx4G'
+            vmArg '--enable-native-access=ALL-UNNAMED'
+            if (project.hasProperty('iridis.profile')) {
+                vmArg '-Diridis.profile=true'
+            }
+            if (project.hasProperty('iridis.gpuStageProfile')) {
+                vmArg '-Diridis.gpuStageProfile=true'
+            }
+            if (project.hasProperty('rhodium.bench')) {
+                vmArg '-Drhodium.bench=true'
+            }
+            if (project.hasProperty('rhodium.benchWindows')) {
+                vmArg "-Drhodium.benchWindows=${project.property('rhodium.benchWindows')}"
+            }
+            if (project.hasProperty('rhodium.api')) {
+                vmArg "-Drhodium.api=${project.property('rhodium.api')}"
+            }
+            if (project.hasProperty('rhodium.verifyFrame')) {
+                vmArg '-Drhodium.verifyFrame=true'
+            }
+            if (project.hasProperty('rhodium.verifyFrameOut')) {
+                vmArg "-Drhodium.verifyFrameOut=${project.property('rhodium.verifyFrameOut')}"
+            }
+            if (project.hasProperty('quickPlayWorld')) {
+                programArg '--quickPlaySingleplayer'
+                programArg project.property('quickPlayWorld').toString()
+            }
+        }
+    }
+}

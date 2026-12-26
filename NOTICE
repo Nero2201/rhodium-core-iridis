@@ -1,0 +1,49 @@
+Rhodium Core & Iridis
+Copyright 2026 Nero2201 and the Rhodium Core & Iridis contributors
+
+Rhodium Core & Iridis are open-source native Apple Metal 4.0 / 3.2 rendering
+and Iris/OptiFine-compatible shaderpack mods for Minecraft: Java Edition 26.4
+on Apple Silicon Macs, licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Keep this NOTICE file with any copy or redistribution of Rhodium Core or Iridis.
+
+-------------------------------------------------------------------------------
+Architectural References & Attributions
+-------------------------------------------------------------------------------
+
+Iridis is an independent clean-room implementation under Apache-2.0 informed by
+the open-source Apple Silicon Minecraft rendering ecosystem. No code was copied
+from GPL-3.0 (MetalRender), AGPL-3.0 (glsl-transformer), LGPL-3.0 (Iris), or
+PolyForm Shield 1.0.0 (Sodium / mcopt-fork) projects.
+
+1. Ciderlight (Apache License 2.0)
+   https://github.com/riccqi/ciderlight
+   Copyright 2026 Richard Qi
+   Architectural inspiration for Minecraft 26.4 RenderPearl GpuBackend / SDL3
+   Metal surface integration, Java 25 FFM bridging, and SPIRV-Cross MSL flow.
+
+2. Minecraft Metal Renderer / Shader Loader (MIT License)
+   https://github.com/Kausik-Velaga/minecraft-metal-renderer
+   Copyright (c) 2026 Minecraft Metal Renderer contributors
+   See LICENSES/MIT-minecraft-metal-renderer.txt.
+   Architectural inspiration for modular separation of Metal backend and
+   OptiFine/Iris GLSL-to-RenderPearl compatibility translation without AGPL
+   glsl-transformer.
+
+3. Cadence & mcopt (Apache License 2.0)
+   https://github.com/BattledGamerCF/Cadence
+   https://github.com/noahdunnagan/mcopt
+   Copyright 2026 the Cadence authors; Copyright 2026 Noah Dunnagan
+   Architectural inspiration for OptiFine/Iris shaderpack compatibility rules
+   (constexpr sampler folding, zero-initialized SPIRV-Cross locals, feedback
+   read snapshots, relaxed math policy, MetalFX upscaling, and clean-room
+   Iris v0 API declarations).
+
+4. Iris Public API Names (`iridis-iris-api`)
+   Public interface signatures in `net.irisshaders.iris.api.v0` follow the
+   published API names of Iris (https://github.com/IrisShaders/Iris) for
+   third-party mod interoperability. No Iris source code is included.
+
+5. Gradle Wrapper (Apache License 2.0)
+   https://github.com/gradle/gradle
+   Shipped unmodified in `gradlew`, `gradlew.bat`, and `gradle/wrapper/`.

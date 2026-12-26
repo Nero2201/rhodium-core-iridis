@@ -1,0 +1,187 @@
+name: Release Rhodium Core & Iridis
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version without leading v (leave blank to use mod_version in gradle.properties)'
+        required: false
+        default: ''
+      prerelease:
+        description: 'Mark GitHub Release as pre-release'
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build & Publish Release (macOS arm64 · Metal 4.0)
+    runs-on: macos-26
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve release metadata
+        id: meta
+        run: |
+          PROP_VER=$(grep '^mod_version=' gradle.properties | cut -d'=' -f2 | tr -d '[:space:]')
+          MC_VER=$(grep '^minecraft_version=' gradle.properties | cut -d'=' -f2 | tr -d '[:space:]')
+
+          if [ "${{ github.event_name }}" = "push" ]; then
+            TAG="${GITHUB_REF_NAME}"
+            VER="${TAG#v}"
+          else
+            VER="${{ inputs.version }}"
+            if [ -z "$VER" ]; then
+              VER="$PROP_VER"
+            fi
+            TAG="v${VER}"
+          fi
+
+          IS_PRE="false"
+          if [[ "$VER" == *-* ]] || [ "${{ inputs.prerelease }}" = "true" ]; then
+            IS_PRE="true"
+          fi
+
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "mc_version=$MC_VER" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$IS_PRE" >> "$GITHUB_OUTPUT"
+          echo "Releasing tag=$TAG (mod_version=$VER, mc=$MC_VER, prerelease=$IS_PRE)"
+
+      - name: Inspect Apple Silicon & macOS SDK toolchain
+        run: |
+          uname -a
+          sw_vers
+          clang --version
+          xcrun --show-sdk-version
+
+      - name: Set up Java 25 (ARM64)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          architecture: arm64
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build clean release JARs
+        env:
+          MTL_DEBUG_LAYER: "1"
+        run: |
+          chmod +x ./gradlew
+          ./gradlew clean build --stacktrace \
+            -Pmod_version="${{ steps.meta.outputs.version }}" \
+            -Porg.gradle.java.installations.paths="$JAVA_HOME"
+
+      - name: Stage & verify release assets + SHA-256 checksums
+        run: |
+          VER="${{ steps.meta.outputs.version }}"
+          MC="${{ steps.meta.outputs.mc_version }}"
+          mkdir -p dist
+
+          RHODIUM_JAR="rhodium-core/build/libs/rhodium-core-${VER}+mc${MC}.jar"
+          RHODIUM_SRC="rhodium-core/build/libs/rhodium-core-${VER}+mc${MC}-sources.jar"
+          IRIDIS_JAR="iridis/build/libs/iridis-${VER}+mc${MC}.jar"
+          IRIDIS_SRC="iridis/build/libs/iridis-${VER}+mc${MC}-sources.jar"
+
+          test -f "$RHODIUM_JAR"
+          test -f "$IRIDIS_JAR"
+
+          unzip -l "$RHODIUM_JAR" | grep -q "natives/macos-arm64/librhodium_metal.dylib"
+          unzip -l "$IRIDIS_JAR"  | grep -q "META-INF/jars/iridis-iris-api-${VER}+mc${MC}.jar"
+          lipo -archs rhodium-core/build/natives/natives/macos-arm64/librhodium_metal.dylib | grep -q "arm64"
+
+          cp "$RHODIUM_JAR" "$RHODIUM_SRC" "$IRIDIS_JAR" "$IRIDIS_SRC" dist/
+          (cd dist && shasum -a 256 *.jar > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
+
+      - name: Assemble release notes
+        run: |
+          VER="${{ steps.meta.outputs.version }}"
+          MC="${{ steps.meta.outputs.mc_version }}"
+          RH_LOG="release/modrinth/rhodium-core/CHANGELOG_${VER}.md"
+          IR_LOG="release/modrinth/iridis/CHANGELOG_${VER}.md"
+
+          {
+            echo "## Rhodium Core & Iridis \`${VER}+mc${MC}\`"
+            echo ""
+            echo "Native Apple Metal 4.0 & Metal 3.2 rendering backend (**Rhodium Core**) and Iris/OptiFine shaderpack loader (**Iridis**) for **Minecraft Java ${MC}** on **Apple Silicon** (Fabric Loader \`0.20.1+\`, ARM64 Java 25+)."
+            echo ""
+            echo "### Downloads"
+            echo "- **Vanilla Metal only:** install \`rhodium-core-${VER}+mc${MC}.jar\`"
+            echo "- **With Iris / OptiFine Shaderpacks:** install **both** \`rhodium-core-${VER}+mc${MC}.jar\` and \`iridis-${VER}+mc${MC}.jar\`"
+            echo ""
+            if [ -f "$RH_LOG" ]; then
+              echo "---"
+              cat "$RH_LOG"
+              echo ""
+            fi
+            if [ -f "$IR_LOG" ]; then
+              echo "---"
+              cat "$IR_LOG"
+              echo ""
+            fi
+            echo "---"
+            echo "### SHA-256 Checksums"
+            echo '```'
+            cat dist/SHA256SUMS.txt
+            echo '```'
+          } > dist/RELEASE_NOTES.md
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: Rhodium Core & Iridis ${{ steps.meta.outputs.version }} (MC ${{ steps.meta.outputs.mc_version }})
+          body_path: dist/RELEASE_NOTES.md
+          prerelease: ${{ steps.meta.outputs.prerelease }}
+          generate_release_notes: true
+          files: |
+            dist/rhodium-core-${{ steps.meta.outputs.version }}+mc${{ steps.meta.outputs.mc_version }}.jar
+            dist/iridis-${{ steps.meta.outputs.version }}+mc${{ steps.meta.outputs.mc_version }}.jar
+            dist/rhodium-core-${{ steps.meta.outputs.version }}+mc${{ steps.meta.outputs.mc_version }}-sources.jar
+            dist/iridis-${{ steps.meta.outputs.version }}+mc${{ steps.meta.outputs.mc_version }}-sources.jar
+            dist/SHA256SUMS.txt
+
+      # Optional: Automatic Modrinth publishing
+      # Once you create both projects on Modrinth and add MODRINTH_TOKEN,
+      # MODRINTH_PROJECT_RHODIUM_CORE, and MODRINTH_PROJECT_IRIDIS as repository secrets/variables,
+      # you can uncomment the two steps below to publish to Modrinth automatically on every tag:
+      #
+      # - name: Publish Rhodium Core to Modrinth
+      #   if: ${{ secrets.MODRINTH_TOKEN != '' }}
+      #   uses: Kir-Antipov/mc-publish@v3.3
+      #   with:
+      #     modrinth-id: ${{ vars.MODRINTH_PROJECT_RHODIUM_CORE }}
+      #     modrinth-token: ${{ secrets.MODRINTH_TOKEN }}
+      #     files: dist/rhodium-core-${{ steps.meta.outputs.version }}+mc${{ steps.meta.outputs.mc_version }}.jar
+      #     name: Rhodium Core ${{ steps.meta.outputs.version }}
+      #     version: ${{ steps.meta.outputs.version }}+mc${{ steps.meta.outputs.mc_version }}
+      #     game-versions: ${{ steps.meta.outputs.mc_version }}
+      #     loaders: fabric
+      #     changelog-file: release/modrinth/rhodium-core/CHANGELOG_${{ steps.meta.outputs.version }}.md
+      #
+      # - name: Publish Iridis to Modrinth
+      #   if: ${{ secrets.MODRINTH_TOKEN != '' }}
+      #   uses: Kir-Antipov/mc-publish@v3.3
+      #   with:
+      #     modrinth-id: ${{ vars.MODRINTH_PROJECT_IRIDIS }}
+      #     modrinth-token: ${{ secrets.MODRINTH_TOKEN }}
+      #     files: dist/iridis-${{ steps.meta.outputs.version }}+mc${{ steps.meta.outputs.mc_version }}.jar
+      #     name: Iridis ${{ steps.meta.outputs.version }}
+      #     version: ${{ steps.meta.outputs.version }}+mc${{ steps.meta.outputs.mc_version }}
+      #     game-versions: ${{ steps.meta.outputs.mc_version }}
+      #     loaders: fabric
+      #     changelog-file: release/modrinth/iridis/CHANGELOG_${{ steps.meta.outputs.version }}.md
