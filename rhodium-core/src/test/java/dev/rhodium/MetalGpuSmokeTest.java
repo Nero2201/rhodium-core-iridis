@@ -31,6 +31,40 @@ import org.lwjgl.system.MemoryUtil;
  */
 class MetalGpuSmokeTest {
     @Test
+    void metal4ContextFallsBackWhenDeviceDoesNotSupportMetal4() {
+        Assumptions.assumeTrue(MetalBackend.unsupportedReason() == null, "Requires macOS on Apple Silicon");
+        MetalNative.load();
+        long baseline;
+        try {
+            baseline = MetalNative.contextCreate(MetalConst.API_METAL_3);
+        } catch (IllegalStateException e) {
+            Assumptions.assumeFalse(e.getMessage().contains("MTLCreateSystemDefaultDevice() returned nil"), e.getMessage());
+            throw e;
+        }
+        long baselineCaps;
+        try {
+            baselineCaps = MetalNative.contextLimits(baseline)[5];
+        } finally {
+            MetalNative.contextDestroy(baseline);
+        }
+        boolean supportsMetal4 = (baselineCaps & (1L << 4)) != 0;
+        assertEquals(0, baselineCaps & (1L << 3), "Metal 3 mode must not activate Metal 4");
+
+        for (int mode : new int[] { MetalConst.API_AUTO, MetalConst.API_METAL_4 }) {
+            long ctx = MetalNative.contextCreate(mode);
+            try {
+                long caps = MetalNative.contextLimits(ctx)[5];
+                assertEquals(supportsMetal4, (caps & (1L << 4)) != 0, "Metal 4 support must not depend on mode");
+                if (!supportsMetal4) {
+                    assertEquals(0, caps & (1L << 3), "Unsupported devices must fall back to Metal 3");
+                }
+            } finally {
+                MetalNative.contextDestroy(ctx);
+            }
+        }
+    }
+
+    @Test
     void offscreenRenderComputeAndMetalFxWorkOnAppleSilicon() throws Exception {
         Assumptions.assumeTrue(MetalBackend.hasHardwareMetalDevice(), "Requires Apple Silicon Metal GPU (MTLGPUFamilyApple7+)");
         MetalNative.load();
