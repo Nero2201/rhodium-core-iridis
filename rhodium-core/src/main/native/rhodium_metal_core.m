@@ -854,7 +854,8 @@ void *rhodium_ctx_create_with_mode(int32_t api_mode, char *err_buf, int32_t err_
 
 #if RHODIUM_HAS_METAL4_SDK
         if (@available(macOS 26.0, *)) {
-            ctx.supportsMetal4 = [device respondsToSelector:@selector(newMTL4CommandQueueWithDescriptor:error:)]
+            ctx.supportsMetal4 = [device supportsFamily:MTLGPUFamilyMetal4]
+                && [device respondsToSelector:@selector(newMTL4CommandQueueWithDescriptor:error:)]
                 && [device respondsToSelector:@selector(newCompilerWithDescriptor:error:)];
             if (ctx.supportsMetal4 && api_mode != RHODIUM_API_METAL_3) {
                 init_metal4_resources(ctx);
