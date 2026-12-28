@@ -31,7 +31,7 @@ import org.lwjgl.system.MemoryUtil;
  */
 class MetalGpuSmokeTest {
     @Test
-    void metal4ContextFallsBackWhenDeviceDoesNotSupportMetal4() {
+    void metal4ContextFallsBackWhenDeviceDoesNotSupportMetal4() throws Exception {
         Assumptions.assumeTrue(MetalBackend.unsupportedReason() == null, "Requires macOS on Apple Silicon");
         MetalNative.load();
         long baseline;
