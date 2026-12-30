@@ -163,9 +163,13 @@ public final class IridisShaderpackMod implements ClientModInitializer {
         return lastStatusMessage;
     }
 
-    /** Discovers all available shaderpacks: built-in pack first, then all .zip files & folders in shaderpacks/. */
+    /** Discovers all available shaderpacks: built-in RT & Enhanced packs first, then all .zip files & folders in shaderpacks/. */
     public static List<String> discoverAvailablePacks() {
         List<String> packs = new ArrayList<>();
+        MetalDevice dev = RhodiumCoreMod.activeDevice();
+        if (dev == null || dev.supportsRaytracing()) {
+            packs.add(BuiltInShaderPacks.RT_ID);
+        }
         packs.add(BuiltInShaderPacks.ENHANCED_ID);
         if (shaderpacksDir != null && Files.isDirectory(shaderpacksDir)) {
             List<String> external = new ArrayList<>();
@@ -294,6 +298,16 @@ public final class IridisShaderpackMod implements ClientModInitializer {
 
     public static synchronized void loadPackByName(String packName) {
         deactivatePipeline();
+        if (BuiltInShaderPacks.RT_ID.equals(packName)) {
+            selectedPack = BuiltInShaderPacks.createRtPack();
+            selectedPackOptions = IridisShaderpackConfig.loadPackOptionOverrides(shaderpacksDir, packName);
+            BlockIdContext.setActiveProperties(selectedPack.properties());
+            triggerChunkRebuildIfInWorld();
+            lastStatusMessage = "Ready: " + selectedPack.name() + " (" + selectedPack.options().size() + " options)";
+            LOGGER.info("Selected built-in hardware ray tracing pack '{}' ({} options, {} material block IDs); GPU RT pipelines compile on world entry.",
+                selectedPack.name(), selectedPack.options().size(), selectedPack.properties().mappedBlockCount());
+            return;
+        }
         if (BuiltInShaderPacks.ENHANCED_ID.equals(packName)) {
             selectedPack = BuiltInShaderPacks.createEnhancedPack();
             selectedPackOptions = IridisShaderpackConfig.loadPackOptionOverrides(shaderpacksDir, packName);

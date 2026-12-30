@@ -199,6 +199,12 @@ public final class MetalConst {
     public static final int MFX_COLOR_LINEAR = 1;
     public static final int MFX_COLOR_HDR = 2;
 
+    // ---- Hardware Ray Tracing Vertex Formats ----
+    public static final int RT_FMT_FLOAT3 = 0;
+    public static final int RT_FMT_FLOAT4 = 1;
+    public static final int RT_FMT_SHORT3_NORM = 2;
+    public static final int RT_FMT_HALF3 = 3;
+
     public static boolean isDepthFormat(int fmt) {
         return fmt == FMT_DEPTH32_FLOAT
             || fmt == FMT_DEPTH32_STENCIL8

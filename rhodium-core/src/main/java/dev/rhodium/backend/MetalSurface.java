@@ -74,6 +74,7 @@ public final class MetalSurface implements GpuSurfaceBackend {
     private int presentedFrames;
     private int interpolatedFrames;
     private volatile FrameGenInput pendingFrameGen;
+    private volatile String pendingCapturePath;
     private volatile boolean frameGenActiveLastFrame;
     private MetalTexture fgPrevColor;
     private MetalTexture fgInterpOut;
@@ -114,6 +115,10 @@ public final class MetalSurface implements GpuSurfaceBackend {
 
     public void setPendingFrameGenInput(FrameGenInput input) {
         this.pendingFrameGen = input;
+    }
+
+    public void captureNextFramePng(String outPath) {
+        this.pendingCapturePath = outPath;
     }
 
     public boolean isFrameGenActive() {
@@ -246,6 +251,11 @@ public final class MetalSurface implements GpuSurfaceBackend {
         }
         if (VERIFY_FRAME && (presentedFrames == 30 || presentedFrames == 120 || presentedFrames == 240)) {
             sampleAndLogFrame(enc, textureView, w, h, presentedFrames);
+        }
+        String capPath = pendingCapturePath;
+        if (capPath != null) {
+            pendingCapturePath = null;
+            dumpFullFramePng(enc, textureView, w, h, capPath);
         }
     }
 

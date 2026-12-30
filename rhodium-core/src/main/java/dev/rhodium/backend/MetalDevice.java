@@ -51,6 +51,8 @@ public final class MetalDevice implements GpuDeviceBackend, AutoCloseable {
     private final boolean metal4Active;
     private final boolean supportsMetal4;
     private final boolean hasResidencySet;
+    private final boolean supportsRaytracing;
+    private final boolean supportsMetalFxDenoiser;
     private final DeviceInfo deviceInfo;
     private final MetalCommandEncoder encoder;
     private final MetalFxUpscaler upscaler;
@@ -94,6 +96,8 @@ public final class MetalDevice implements GpuDeviceBackend, AutoCloseable {
         this.metal4Active = (caps & (1L << 3)) != 0L;
         this.supportsMetal4 = (caps & (1L << 4)) != 0L;
         this.hasResidencySet = (caps & (1L << 5)) != 0L;
+        this.supportsRaytracing = (caps & (1L << 6)) != 0L;
+        this.supportsMetalFxDenoiser = (caps & (1L << 7)) != 0L;
 
         Set<String> extensions = new LinkedHashSet<>();
         extensions.add("MTLGPUFamilyApple" + appleGpuFamily);
@@ -112,6 +116,12 @@ public final class MetalDevice implements GpuDeviceBackend, AutoCloseable {
         }
         if (supportsMetalFxFrameGen) {
             extensions.add("MetalFXFrameGen");
+        }
+        if (supportsRaytracing) {
+            extensions.add("AppleMetalRayTracing");
+        }
+        if (supportsMetalFxDenoiser) {
+            extensions.add("MetalFXDenoiser");
         }
         extensions.add("RhodiumCoreNativeMetal");
 
@@ -181,6 +191,8 @@ public final class MetalDevice implements GpuDeviceBackend, AutoCloseable {
     public boolean supportsMetalFX() { return supportsMetalFX; }
     public boolean supportsMetalFxTemporal() { return supportsMetalFxTemporal; }
     public boolean supportsMetalFxFrameGen() { return supportsMetalFxFrameGen; }
+    public boolean supportsRaytracing() { return supportsRaytracing; }
+    public boolean supportsMetalFxDenoiser() { return supportsMetalFxDenoiser; }
     public MetalCommandEncoder encoder() { return encoder; }
     public MetalFxUpscaler upscaler() { return upscaler; }
     public RenderScaleController scaleController() { return scaleController; }

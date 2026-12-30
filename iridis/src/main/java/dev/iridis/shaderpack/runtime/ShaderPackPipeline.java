@@ -15,10 +15,12 @@ import dev.rhodium.nativebridge.MetalConst;
 import dev.rhodium.nativebridge.MetalNative;
 import dev.iridis.shaderpack.compiler.GlslCompatibilityTransformer;
 import dev.iridis.shaderpack.compiler.ShaderPackCompiler;
+import dev.iridis.shaderpack.pack.BuiltInShaderPacks;
 import dev.iridis.shaderpack.pack.ShaderDirectives;
 import dev.iridis.shaderpack.pack.ShaderPack;
 import dev.iridis.shaderpack.pack.ShaderProperties;
 import dev.iridis.shaderpack.pack.ShaderStage;
+import dev.iridis.shaderpack.rt.IridisRtRenderer;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
@@ -556,6 +558,7 @@ public final class ShaderPackPipeline implements AutoCloseable {
     private final MetalSampler atlasSampler;
     private final MetalSampler linearRepeatSampler;
     private final MetalSampler shadowCompareSampler;
+    private IridisRtRenderer rtRenderer;
 
     private TerrainPass shadowPass;
     private TerrainPass terrainSolidPass;
@@ -706,6 +709,25 @@ public final class ShaderPackPipeline implements AutoCloseable {
         int initialWidth,
         int initialHeight
     ) {
+        if (BuiltInShaderPacks.isRtPack(pack)) {
+            ShaderProperties activeProps = pack.evaluateProperties(optionMacros);
+            PackRenderTargets rtDummyTargets = new PackRenderTargets(
+                device, Map.of(), Map.of(), Map.of(), Map.of(), 16, 16
+            );
+            ShaderPackCompiler.CompilationReport emptyReport = new ShaderPackCompiler.CompilationReport(
+                pack.name(), dimension, Map.of(), Map.of(), 0L, List.of()
+            );
+            ShaderPackPipeline pipe = new ShaderPackPipeline(
+                device, pack, activeProps, dimension, emptyReport, rtDummyTargets
+            );
+            long tStart = System.nanoTime();
+            pipe.rtRenderer = new IridisRtRenderer(device, pack, optionMacros, dimension);
+            pipe.gpuCompileElapsedMs = (System.nanoTime() - tStart) / 1_000_000L;
+            pipe.sunPathRotation = -28.0f;
+            pipe.activeMetalFxLabel = pipe.rtRenderer.activeStatusLabel();
+            return pipe;
+        }
+
         ShaderPackCompiler.CompilationReport report = ShaderPackCompiler.compileDimension(pack, dimension, optionMacros, true);
 
         Map<Integer, Integer> formats = new LinkedHashMap<>();
@@ -1422,6 +1444,20 @@ public final class ShaderPackPipeline implements AutoCloseable {
         boolean reversedZDepth
     ) {
         if (failed || sceneColor == null) return;
+        if (rtRenderer != null) {
+            try {
+                rtRenderer.executePreComposite(
+                    uniforms, sceneColor, terrain, terrain != null ? terrain.rtScene() : null,
+                    captureVertexPool, worldOpaqueDraws, worldTranslucentDraws,
+                    useMetalFx, useFrameGen, renderScale
+                );
+                this.activeMetalFxLabel = rtRenderer.activeStatusLabel();
+            } catch (Throwable t) {
+                failed = true;
+                LOGGER.error("Iridis RT failed during pre-composite; disabling safely: {}", t.getMessage(), t);
+            }
+            return;
+        }
         try {
             int fullW = sceneColor.getWidth(0);
             int fullH = sceneColor.getHeight(0);
@@ -1746,6 +1782,16 @@ public final class ShaderPackPipeline implements AutoCloseable {
         List<GeometryDrawCapture.CapturedDraw> handTranslucentDraws,
         Matrix4f handProjectionGl
     ) {
+        if (rtRenderer != null) {
+            if (failed) return;
+            try {
+                rtRenderer.executeHandPass(uniforms, captureVertexPool, handOpaqueDraws, handTranslucentDraws, handProjectionGl);
+            } catch (Throwable t) {
+                failed = true;
+                LOGGER.error("Iridis RT failed during hand pass; disabling safely: {}", t.getMessage(), t);
+            }
+            return;
+        }
         if (failed || !pendingCompositeFrame || !pendingFullGbufferMode) return;
         long t0 = PROFILE_ENABLED ? System.nanoTime() : 0L;
         try {
@@ -1771,6 +1817,17 @@ public final class ShaderPackPipeline implements AutoCloseable {
      * executes {@code composite*} → {@code final} → optional Hardware MetalFX Spatial upscaling into {@code sceneColor}.
      */
     public void finishWorldFrame(MetalTexture sceneColor) {
+        if (rtRenderer != null) {
+            if (failed || sceneColor == null) return;
+            try {
+                rtRenderer.finishWorldFrame(uniforms, sceneColor);
+                this.activeMetalFxLabel = rtRenderer.activeStatusLabel();
+            } catch (Throwable t) {
+                failed = true;
+                LOGGER.error("Iridis RT failed during final composite; disabling safely: {}", t.getMessage(), t);
+            }
+            return;
+        }
         if (failed || !pendingCompositeFrame || sceneColor == null) return;
         pendingCompositeFrame = false;
         TerrainDrawFrame terrain = pendingTerrain;
@@ -1988,7 +2045,7 @@ public final class ShaderPackPipeline implements AutoCloseable {
     }
 
     public boolean hasPendingCompositeFrame() {
-        return pendingCompositeFrame;
+        return rtRenderer != null ? rtRenderer.hasPendingFrame() : pendingCompositeFrame;
     }
 
     public int lastWorkWidth() { return pendingWorkW; }
@@ -3798,9 +3855,11 @@ public final class ShaderPackPipeline implements AutoCloseable {
     public boolean isRenderingShadowPass() { return renderingShadowPass; }
     public void setRenderingShadowPass(boolean active) { this.renderingShadowPass = active; }
     public boolean hasFailed() { return failed; }
-    public boolean hasTerrainPasses() { return terrainSolidPass != null || shadowPass != null; }
+    public boolean isRayTracingActive() { return rtRenderer != null; }
+    public IridisRtRenderer rtRenderer() { return rtRenderer; }
+    public boolean hasTerrainPasses() { return rtRenderer != null || terrainSolidPass != null || shadowPass != null; }
     public boolean hasShadowPass() { return shadowPass != null; }
-    public String activeMetalFxLabel() { return activeMetalFxLabel; }
+    public String activeMetalFxLabel() { return rtRenderer != null ? rtRenderer.activeStatusLabel() : activeMetalFxLabel; }
     public int fullscreenPassCount() {
         return preparePasses.size() + deferredPasses.size() + compositePasses.size() + (finalPass != null ? 1 : 0);
     }
@@ -3863,6 +3922,10 @@ public final class ShaderPackPipeline implements AutoCloseable {
         atlasSampler.close();
         linearRepeatSampler.close();
         shadowCompareSampler.close();
+        if (rtRenderer != null) {
+            rtRenderer.close();
+            rtRenderer = null;
+        }
         targets.close();
     }
 }

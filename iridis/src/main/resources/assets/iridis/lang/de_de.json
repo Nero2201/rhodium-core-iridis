@@ -7,6 +7,8 @@
   "iridis.btn.folder.tip": "Öffnet den shaderpacks/-Ordner im Finder. Neue .zip-Packs hineinlegen und Neu laden drücken.",
   "iridis.pack.off": "Aus — Vanilla Rhodium Core",
   "iridis.pack.off.sub": "Natives Apple Metal ohne Shader (Max FPS)",
+  "iridis.pack.rt": "Iridis RT (Metal 4 Ray Tracing)",
+  "iridis.pack.rt.sub": "Hardware-RT · Farbiges GI, Reflexionen & Buntglas-Licht",
   "iridis.pack.builtin": "Iridis Enhanced (Intern)",
   "iridis.pack.builtin.sub": "Integriertes Post-Shaderpack",
   "iridis.pack.dir": "Iris / OptiFine Ordner",

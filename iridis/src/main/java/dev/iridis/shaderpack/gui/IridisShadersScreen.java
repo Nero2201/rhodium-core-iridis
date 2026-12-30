@@ -239,9 +239,13 @@ public final class IridisShadersScreen extends Screen {
 
             String title;
             String subtitle;
+            boolean isRtCard = BuiltInShaderPacks.RT_ID.equals(rawName);
             if (isOffCard) {
                 title = RhodiumUi.tr("iridis.pack.off", "Off — Vanilla Rhodium Core");
                 subtitle = RhodiumUi.tr("iridis.pack.off.sub", "Native Apple Metal without shaders (Max FPS)");
+            } else if (isRtCard) {
+                title = RhodiumUi.tr("iridis.pack.rt", "Iridis RT (Metal 4 Ray Tracing)");
+                subtitle = RhodiumUi.tr("iridis.pack.rt.sub", "Hardware RT · Colored GI, reflections & stained-glass light");
             } else if (BuiltInShaderPacks.ENHANCED_ID.equals(rawName)) {
                 title = RhodiumUi.tr("iridis.pack.builtin", "Iridis Enhanced (Built-in)");
                 subtitle = RhodiumUi.tr("iridis.pack.builtin.sub", "Integrated lightweight post shaderpack");
@@ -257,6 +261,11 @@ public final class IridisShadersScreen extends Screen {
                 String badge = RhodiumUi.tr("iridis.badge.active", "Active");
                 int bw = font.width(badge) + 10;
                 IridisUi.drawBadge(g, font, packListX + cardW - bw - 5, cy + 6, badge, IridisUi.SUCCESS_BG, IridisUi.SUCCESS);
+                badgeReserve = bw + 10;
+            } else if (isRtCard) {
+                String badge = "RT";
+                int bw = font.width(badge) + 10;
+                IridisUi.drawBadge(g, font, packListX + cardW - bw - 5, cy + 6, badge, IridisUi.ACCENT_BG, IridisUi.ACCENT);
                 badgeReserve = bw + 10;
             }
             int maxTextW = Math.max(30, cardW - 18 - badgeReserve);

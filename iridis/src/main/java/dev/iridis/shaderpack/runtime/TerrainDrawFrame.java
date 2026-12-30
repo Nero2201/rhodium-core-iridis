@@ -1,13 +1,15 @@
 package dev.iridis.shaderpack.runtime;
 
+import dev.iridis.shaderpack.rt.RtWorldSceneManager;
 import dev.rhodium.backend.MetalBuffer;
 import java.util.List;
 
 /**
  * Per-frame snapshot of Minecraft 26.4's GPU-indirect chunk section draw batches captured from
  * {@code ChunkSectionsToRender$DrawIndirect} so Iridis can replay the exact same GPU terrain
- * geometry directly into native Metal Shadow Map ({@code shadow.vsh/.fsh}) and G-Buffer MRT
- * ({@code gbuffers_terrain} / {@code gbuffers_water}) render passes with zero CPU re-meshing.
+ * geometry directly into native Metal Shadow Map ({@code shadow.vsh/.fsh}), G-Buffer MRT
+ * ({@code gbuffers_terrain} / {@code gbuffers_water}), and Metal 4 Hardware Ray Tracing passes
+ * with zero CPU re-meshing.
  */
 public record TerrainDrawFrame(
     MetalBuffer chunkSectionInfos,
@@ -27,8 +29,36 @@ public record TerrainDrawFrame(
     List<Batch> shadowTranslucentBatches,
     int shadowSectionCount,
     long normalAtlasTexHandle,
-    long specularAtlasTexHandle
+    long specularAtlasTexHandle,
+    RtWorldSceneManager.FrameScene rtScene
 ) {
+    public TerrainDrawFrame(
+        MetalBuffer chunkSectionInfos,
+        long chunkSectionInfosOffset,
+        List<Batch> solidBatches,
+        List<Batch> cutoutBatches,
+        List<Batch> translucentBatches,
+        long blocksAtlasTexHandle,
+        long lightmapTexHandle,
+        int atlasWidth,
+        int atlasHeight,
+        CelestialSprites celestials,
+        MetalBuffer shadowChunkSectionInfos,
+        long shadowChunkSectionInfosOffset,
+        List<Batch> shadowSolidBatches,
+        List<Batch> shadowCutoutBatches,
+        List<Batch> shadowTranslucentBatches,
+        int shadowSectionCount,
+        long normalAtlasTexHandle,
+        long specularAtlasTexHandle
+    ) {
+        this(
+            chunkSectionInfos, chunkSectionInfosOffset, solidBatches, cutoutBatches, translucentBatches,
+            blocksAtlasTexHandle, lightmapTexHandle, atlasWidth, atlasHeight, celestials,
+            shadowChunkSectionInfos, shadowChunkSectionInfosOffset, shadowSolidBatches, shadowCutoutBatches,
+            shadowTranslucentBatches, shadowSectionCount, normalAtlasTexHandle, specularAtlasTexHandle, null
+        );
+    }
     public TerrainDrawFrame(
         MetalBuffer chunkSectionInfos,
         long chunkSectionInfosOffset,

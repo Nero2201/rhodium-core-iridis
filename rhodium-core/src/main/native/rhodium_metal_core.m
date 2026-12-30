@@ -997,6 +997,19 @@ void rhodium_ctx_limits(void *ctx_ptr, int64_t *out6) {
             }
         }
 #endif
+        if (d.supportsRaytracing) {
+            caps |= (1LL << 6);
+        }
+        if (@available(macOS 26.0, *)) {
+            if (NSClassFromString(@"MTLFXTemporalDenoisedScalerDescriptor") != nil) {
+                BOOL dnOk = ctx.metal4Active
+                    ? [MTLFXTemporalDenoisedScalerDescriptor supportsMetal4FX:d]
+                    : [MTLFXTemporalDenoisedScalerDescriptor supportsDevice:d];
+                if (dnOk) {
+                    caps |= (1LL << 7);
+                }
+            }
+        }
         out6[5] = caps;
     }
 }
@@ -1113,6 +1126,12 @@ void *rhodium_buffer_contents(void *buffer) {
     if (!buffer) return NULL;
     id<MTLBuffer> buf = (__bridge id<MTLBuffer>)buffer;
     return buf.contents;
+}
+
+uint64_t rhodium_buffer_gpu_address(void *buffer) {
+    if (!buffer) return 0;
+    id<MTLBuffer> buf = (__bridge id<MTLBuffer>)buffer;
+    return (uint64_t)buf.gpuAddress;
 }
 
 // ---- Textures & Samplers ----
@@ -1831,7 +1850,7 @@ static id<MTL4ComputeCommandEncoder> rhodium_frame_acquire_blit4(
 static void rhodium_frame_flush_blit4(RhodiumFrameObj *frame) API_AVAILABLE(macos(26.0)) {
     if (!frame || !frame.activeBlitEnc4) return;
     [frame.activeBlitEnc4 barrierAfterStages:MTLStageBlit
-                           beforeQueueStages:(MTLStageVertex | MTLStageFragment | MTLStageDispatch | MTLStageBlit)
+                           beforeQueueStages:(MTLStageVertex | MTLStageFragment | MTLStageDispatch | MTLStageBlit | MTLStageAccelerationStructure)
                            visibilityOptions:MTL4VisibilityOptionDevice];
     [frame.activeBlitEnc4 endEncoding];
     frame.activeBlitEnc4 = nil;
@@ -3515,6 +3534,40 @@ void rhodium_compute_bind_sampler(void *enc_ptr, int32_t slot, void *sampler) {
     [(id<MTLComputeCommandEncoder>)obj setSamplerState:smp atIndex:(NSUInteger)slot];
 }
 
+void rhodium_compute_bind_accel(void *enc_ptr, int32_t slot, void *accel_ptr) {
+    if (!enc_ptr) return;
+    id<MTLAccelerationStructure> as = accel_ptr ? (__bridge id<MTLAccelerationStructure>)accel_ptr : nil;
+    id obj = (__bridge id)enc_ptr;
+#if RHODIUM_HAS_METAL4_SDK
+    if (g_mtl4ComputeEncClass != Nil && object_getClass(obj) == g_mtl4ComputeEncClass) {
+        if (@available(macOS 26.0, *)) {
+            MTLResourceID rid = as ? as.gpuResourceID : (MTLResourceID){0};
+            [((RhodiumMtl4ComputeEnc *)obj).compTable setResource:rid atBufferIndex:(NSUInteger)slot];
+            return;
+        }
+    }
+#endif
+    [(id<MTLComputeCommandEncoder>)obj setAccelerationStructure:as atBufferIndex:(NSUInteger)slot];
+}
+
+void rhodium_compute_use_resource(void *enc_ptr, void *res_ptr, bool writable) {
+    if (!enc_ptr || !res_ptr) return;
+    id obj = (__bridge id)enc_ptr;
+#if RHODIUM_HAS_METAL4_SDK
+    if (g_mtl4ComputeEncClass != Nil && object_getClass(obj) == g_mtl4ComputeEncClass) {
+        // Metal 4 manages residency globally via MTLResidencySet.
+        return;
+    }
+#endif
+    id res = (__bridge id)res_ptr;
+    if ([res conformsToProtocol:@protocol(MTLResource)]) {
+        MTLResourceUsage usage = writable
+            ? (MTLResourceUsageRead | MTLResourceUsageWrite)
+            : MTLResourceUsageRead;
+        [(id<MTLComputeCommandEncoder>)obj useResource:(id<MTLResource>)res usage:usage];
+    }
+}
+
 void rhodium_compute_set_bytes(void *enc_ptr, int32_t slot, const void *data, int32_t len) {
     if (!enc_ptr || !data || len <= 0) return;
     id obj = (__bridge id)enc_ptr;
@@ -3568,7 +3621,7 @@ void rhodium_compute_end(void *enc_ptr) {
             if (@available(macOS 26.0, *)) {
                 RhodiumMtl4ComputeEnc *e = (RhodiumMtl4ComputeEnc *)obj;
                 [e.enc barrierAfterStages:MTLStageDispatch
-                        beforeQueueStages:(MTLStageFragment | MTLStageDispatch | MTLStageBlit)
+                        beforeQueueStages:(MTLStageFragment | MTLStageDispatch | MTLStageBlit | MTLStageAccelerationStructure)
                         visibilityOptions:MTL4VisibilityOptionDevice];
                 e.frame.dirtyForVertex |= MTLStageDispatch;
                 [e.enc endEncoding];
@@ -3577,5 +3630,287 @@ void rhodium_compute_end(void *enc_ptr) {
         }
 #endif
         [(id<MTLComputeCommandEncoder>)obj endEncoding];
+    }
+}
+
+// ---- Hardware Ray Tracing Acceleration Structures (BLAS / TLAS) ----
+
+static MTLAttributeFormat rhodium_to_rt_vertex_format(int32_t fmt) {
+    switch (fmt) {
+        case 1: return MTLAttributeFormatFloat4;
+        case 2: return MTLAttributeFormatShort3Normalized;
+        case 3: return MTLAttributeFormatHalf3;
+        default: return MTLAttributeFormatFloat3;
+    }
+}
+
+static id<MTLBuffer> rhodium_frame_temp_buffer(RhodiumFrameObj *frame, NSUInteger length, MTLResourceOptions opts) {
+    if (length == 0) length = 256;
+    NSUInteger aligned = (length + 255u) & ~((NSUInteger)255u);
+    id<MTLBuffer> buf = [frame.ctx.device newBufferWithLength:aligned options:opts];
+    if (!buf) return nil;
+#if RHODIUM_HAS_METAL4_SDK
+    rhodium_residency_add(frame.ctx, buf);
+#endif
+    if (!frame.overflowBuffers) {
+        frame.overflowBuffers = [NSMutableArray array];
+    }
+    [frame.overflowBuffers addObject:buf];
+    return buf;
+}
+
+void *rhodium_accel_build_blas(
+    void *frame_ptr,
+    void *vertex_buf_ptr,
+    int64_t vertex_offset,
+    int32_t vertex_stride,
+    int32_t vertex_format,
+    void *index_buf_ptr,
+    int64_t index_offset,
+    int32_t index_type,
+    int32_t triangle_count,
+    bool opaque
+) {
+    if (!frame_ptr || !vertex_buf_ptr || triangle_count <= 0 || vertex_stride <= 0) return NULL;
+    @autoreleasepool {
+        RhodiumFrameObj *frame = (__bridge RhodiumFrameObj *)frame_ptr;
+        id<MTLDevice> device = frame.ctx.device;
+        if (!device.supportsRaytracing) return NULL;
+
+        id<MTLBuffer> vbuf = (__bridge id<MTLBuffer>)vertex_buf_ptr;
+        id<MTLBuffer> ibuf = index_buf_ptr ? (__bridge id<MTLBuffer>)index_buf_ptr : nil;
+        MTLAttributeFormat mtlVertFmt = rhodium_to_rt_vertex_format(vertex_format);
+        MTLIndexType mtlIdxType = (index_type == 1) ? MTLIndexTypeUInt32 : MTLIndexTypeUInt16;
+
+#if RHODIUM_HAS_METAL4_SDK
+        if (frame.isMetal4) {
+            if (@available(macOS 26.0, *)) {
+                rhodium_frame_flush_blit4(frame);
+                frame.hasWorldWork = YES;
+
+                MTL4AccelerationStructureTriangleGeometryDescriptor *geom =
+                    [[MTL4AccelerationStructureTriangleGeometryDescriptor alloc] init];
+                NSUInteger vOff = (NSUInteger)MAX(vertex_offset, (int64_t)0);
+                geom.vertexBuffer = MTL4BufferRangeMake(vbuf.gpuAddress + vOff, vbuf.length - vOff);
+                geom.vertexFormat = mtlVertFmt;
+                geom.vertexStride = (NSUInteger)vertex_stride;
+                geom.triangleCount = (NSUInteger)triangle_count;
+                geom.opaque = opaque ? YES : NO;
+                if (ibuf) {
+                    NSUInteger iOff = (NSUInteger)MAX(index_offset, (int64_t)0);
+                    geom.indexBuffer = MTL4BufferRangeMake(ibuf.gpuAddress + iOff, ibuf.length - iOff);
+                    geom.indexType = mtlIdxType;
+                }
+
+                MTL4PrimitiveAccelerationStructureDescriptor *desc =
+                    [[MTL4PrimitiveAccelerationStructureDescriptor alloc] init];
+                desc.geometryDescriptors = @[ geom ];
+                desc.usage = MTLAccelerationStructureUsageNone;
+
+                MTLAccelerationStructureSizes sizes = [device accelerationStructureSizesWithDescriptor:desc];
+                if (sizes.accelerationStructureSize == 0) return NULL;
+
+                id<MTLAccelerationStructure> blas = [device newAccelerationStructureWithSize:sizes.accelerationStructureSize];
+                if (!blas) return NULL;
+                rhodium_residency_add(frame.ctx, blas);
+
+                id<MTLBuffer> scratch = rhodium_frame_temp_buffer(frame, sizes.buildScratchBufferSize, MTLResourceStorageModePrivate);
+                if (!scratch) {
+                    rhodium_residency_remove(blas);
+                    return NULL;
+                }
+
+                id<MTL4ComputeCommandEncoder> enc4 = [frame.cmdBuf4 computeCommandEncoder];
+                if (!enc4) {
+                    rhodium_residency_remove(blas);
+                    return NULL;
+                }
+                [enc4 buildAccelerationStructure:blas
+                                      descriptor:desc
+                                   scratchBuffer:MTL4BufferRangeMake(scratch.gpuAddress, scratch.length)];
+                [enc4 barrierAfterStages:MTLStageAccelerationStructure
+                       beforeQueueStages:(MTLStageDispatch | MTLStageFragment | MTLStageAccelerationStructure)
+                       visibilityOptions:MTL4VisibilityOptionDevice];
+                [enc4 endEncoding];
+                return (__bridge_retained void *)blas;
+            }
+        }
+#endif
+
+        MTLAccelerationStructureTriangleGeometryDescriptor *geom =
+            [MTLAccelerationStructureTriangleGeometryDescriptor descriptor];
+        geom.vertexBuffer = vbuf;
+        geom.vertexBufferOffset = (NSUInteger)MAX(vertex_offset, (int64_t)0);
+        geom.vertexFormat = mtlVertFmt;
+        geom.vertexStride = (NSUInteger)vertex_stride;
+        geom.triangleCount = (NSUInteger)triangle_count;
+        geom.opaque = opaque ? YES : NO;
+        if (ibuf) {
+            geom.indexBuffer = ibuf;
+            geom.indexBufferOffset = (NSUInteger)MAX(index_offset, (int64_t)0);
+            geom.indexType = mtlIdxType;
+        }
+
+        MTLPrimitiveAccelerationStructureDescriptor *desc = [MTLPrimitiveAccelerationStructureDescriptor descriptor];
+        desc.geometryDescriptors = @[ geom ];
+        desc.usage = MTLAccelerationStructureUsageNone;
+
+        MTLAccelerationStructureSizes sizes = [device accelerationStructureSizesWithDescriptor:desc];
+        if (sizes.accelerationStructureSize == 0) return NULL;
+
+        id<MTLAccelerationStructure> blas = [device newAccelerationStructureWithSize:sizes.accelerationStructureSize];
+        if (!blas) return NULL;
+
+        id<MTLBuffer> scratch = rhodium_frame_temp_buffer(frame, sizes.buildScratchBufferSize, MTLResourceStorageModePrivate);
+        if (!scratch) return NULL;
+
+        id<MTLAccelerationStructureCommandEncoder> enc = [frame.cmdBuf accelerationStructureCommandEncoder];
+        if (!enc) return NULL;
+        [enc buildAccelerationStructure:blas descriptor:desc scratchBuffer:scratch scratchBufferOffset:0];
+        [enc endEncoding];
+        return (__bridge_retained void *)blas;
+    }
+}
+
+void *rhodium_accel_build_tlas(
+    void *frame_ptr,
+    void *const *blas_handles,
+    const float *transforms_12,
+    const uint32_t *masks,
+    const uint32_t *user_ids,
+    int32_t instance_count
+) {
+    if (!frame_ptr || !blas_handles || instance_count <= 0) return NULL;
+    @autoreleasepool {
+        RhodiumFrameObj *frame = (__bridge RhodiumFrameObj *)frame_ptr;
+        id<MTLDevice> device = frame.ctx.device;
+        if (!device.supportsRaytracing) return NULL;
+
+#if RHODIUM_HAS_METAL4_SDK
+        if (frame.isMetal4) {
+            if (@available(macOS 26.0, *)) {
+                rhodium_frame_flush_blit4(frame);
+                frame.hasWorldWork = YES;
+
+                NSUInteger descBytes = (NSUInteger)instance_count * sizeof(MTLIndirectAccelerationStructureInstanceDescriptor);
+                id<MTLBuffer> instBuf = rhodium_frame_temp_buffer(frame, descBytes, MTLResourceStorageModeShared);
+                if (!instBuf) return NULL;
+
+                MTLIndirectAccelerationStructureInstanceDescriptor *dst =
+                    (MTLIndirectAccelerationStructureInstanceDescriptor *)instBuf.contents;
+                for (int32_t i = 0; i < instance_count; i++) {
+                    id<MTLAccelerationStructure> blas = (__bridge id<MTLAccelerationStructure>)blas_handles[i];
+                    memset(&dst[i], 0, sizeof(MTLIndirectAccelerationStructureInstanceDescriptor));
+                    if (transforms_12) {
+                        const float *m = transforms_12 + (size_t)i * 12u;
+                        dst[i].transformationMatrix.columns[0] = MTLPackedFloat3Make(m[0], m[1], m[2]);
+                        dst[i].transformationMatrix.columns[1] = MTLPackedFloat3Make(m[3], m[4], m[5]);
+                        dst[i].transformationMatrix.columns[2] = MTLPackedFloat3Make(m[6], m[7], m[8]);
+                        dst[i].transformationMatrix.columns[3] = MTLPackedFloat3Make(m[9], m[10], m[11]);
+                    } else {
+                        dst[i].transformationMatrix.columns[0] = MTLPackedFloat3Make(1.0f, 0.0f, 0.0f);
+                        dst[i].transformationMatrix.columns[1] = MTLPackedFloat3Make(0.0f, 1.0f, 0.0f);
+                        dst[i].transformationMatrix.columns[2] = MTLPackedFloat3Make(0.0f, 0.0f, 1.0f);
+                        dst[i].transformationMatrix.columns[3] = MTLPackedFloat3Make(0.0f, 0.0f, 0.0f);
+                    }
+                    dst[i].options = MTLAccelerationStructureInstanceOptionNone;
+                    dst[i].mask = masks ? masks[i] : 0xFFu;
+                    dst[i].intersectionFunctionTableOffset = 0u;
+                    dst[i].userID = user_ids ? user_ids[i] : (uint32_t)i;
+                    dst[i].accelerationStructureID = blas ? blas.gpuResourceID : (MTLResourceID){0};
+                }
+
+                MTL4InstanceAccelerationStructureDescriptor *desc =
+                    [[MTL4InstanceAccelerationStructureDescriptor alloc] init];
+                desc.instanceDescriptorBuffer = MTL4BufferRangeMake(instBuf.gpuAddress, descBytes);
+                desc.instanceDescriptorStride = sizeof(MTLIndirectAccelerationStructureInstanceDescriptor);
+                desc.instanceCount = (NSUInteger)instance_count;
+                desc.instanceDescriptorType = MTLAccelerationStructureInstanceDescriptorTypeIndirect;
+                desc.usage = MTLAccelerationStructureUsagePreferFastBuild;
+
+                MTLAccelerationStructureSizes sizes = [device accelerationStructureSizesWithDescriptor:desc];
+                if (sizes.accelerationStructureSize == 0) return NULL;
+
+                id<MTLAccelerationStructure> tlas = [device newAccelerationStructureWithSize:sizes.accelerationStructureSize];
+                if (!tlas) return NULL;
+                rhodium_residency_add(frame.ctx, tlas);
+
+                id<MTLBuffer> scratch = rhodium_frame_temp_buffer(frame, sizes.buildScratchBufferSize, MTLResourceStorageModePrivate);
+                if (!scratch) {
+                    rhodium_residency_remove(tlas);
+                    return NULL;
+                }
+
+                id<MTL4ComputeCommandEncoder> enc4 = [frame.cmdBuf4 computeCommandEncoder];
+                if (!enc4) {
+                    rhodium_residency_remove(tlas);
+                    return NULL;
+                }
+                [enc4 buildAccelerationStructure:tlas
+                                      descriptor:desc
+                                   scratchBuffer:MTL4BufferRangeMake(scratch.gpuAddress, scratch.length)];
+                [enc4 barrierAfterStages:MTLStageAccelerationStructure
+                       beforeQueueStages:(MTLStageDispatch | MTLStageFragment)
+                       visibilityOptions:MTL4VisibilityOptionDevice];
+                [enc4 endEncoding];
+                return (__bridge_retained void *)tlas;
+            }
+        }
+#endif
+
+        NSMutableArray<id<MTLAccelerationStructure>> *blasArray =
+            [NSMutableArray arrayWithCapacity:(NSUInteger)instance_count];
+        NSUInteger descBytes = (NSUInteger)instance_count * sizeof(MTLAccelerationStructureUserIDInstanceDescriptor);
+        id<MTLBuffer> instBuf = rhodium_frame_temp_buffer(frame, descBytes, MTLResourceStorageModeShared);
+        if (!instBuf) return NULL;
+
+        MTLAccelerationStructureUserIDInstanceDescriptor *dst =
+            (MTLAccelerationStructureUserIDInstanceDescriptor *)instBuf.contents;
+        for (int32_t i = 0; i < instance_count; i++) {
+            id<MTLAccelerationStructure> blas = (__bridge id<MTLAccelerationStructure>)blas_handles[i];
+            if (!blas) return NULL;
+            [blasArray addObject:blas];
+            memset(&dst[i], 0, sizeof(MTLAccelerationStructureUserIDInstanceDescriptor));
+            if (transforms_12) {
+                const float *m = transforms_12 + (size_t)i * 12u;
+                dst[i].transformationMatrix.columns[0] = MTLPackedFloat3Make(m[0], m[1], m[2]);
+                dst[i].transformationMatrix.columns[1] = MTLPackedFloat3Make(m[3], m[4], m[5]);
+                dst[i].transformationMatrix.columns[2] = MTLPackedFloat3Make(m[6], m[7], m[8]);
+                dst[i].transformationMatrix.columns[3] = MTLPackedFloat3Make(m[9], m[10], m[11]);
+            } else {
+                dst[i].transformationMatrix.columns[0] = MTLPackedFloat3Make(1.0f, 0.0f, 0.0f);
+                dst[i].transformationMatrix.columns[1] = MTLPackedFloat3Make(0.0f, 1.0f, 0.0f);
+                dst[i].transformationMatrix.columns[2] = MTLPackedFloat3Make(0.0f, 0.0f, 1.0f);
+                dst[i].transformationMatrix.columns[3] = MTLPackedFloat3Make(0.0f, 0.0f, 0.0f);
+            }
+            dst[i].options = MTLAccelerationStructureInstanceOptionNone;
+            dst[i].mask = masks ? masks[i] : 0xFFu;
+            dst[i].intersectionFunctionTableOffset = 0u;
+            dst[i].accelerationStructureIndex = (uint32_t)i;
+            dst[i].userID = user_ids ? user_ids[i] : (uint32_t)i;
+        }
+
+        MTLInstanceAccelerationStructureDescriptor *desc = [MTLInstanceAccelerationStructureDescriptor descriptor];
+        desc.instancedAccelerationStructures = blasArray;
+        desc.instanceCount = (NSUInteger)instance_count;
+        desc.instanceDescriptorBuffer = instBuf;
+        desc.instanceDescriptorStride = sizeof(MTLAccelerationStructureUserIDInstanceDescriptor);
+        desc.instanceDescriptorType = MTLAccelerationStructureInstanceDescriptorTypeUserID;
+        desc.usage = MTLAccelerationStructureUsagePreferFastBuild;
+
+        MTLAccelerationStructureSizes sizes = [device accelerationStructureSizesWithDescriptor:desc];
+        if (sizes.accelerationStructureSize == 0) return NULL;
+
+        id<MTLAccelerationStructure> tlas = [device newAccelerationStructureWithSize:sizes.accelerationStructureSize];
+        if (!tlas) return NULL;
+
+        id<MTLBuffer> scratch = rhodium_frame_temp_buffer(frame, sizes.buildScratchBufferSize, MTLResourceStorageModePrivate);
+        if (!scratch) return NULL;
+
+        id<MTLAccelerationStructureCommandEncoder> enc = [frame.cmdBuf accelerationStructureCommandEncoder];
+        if (!enc) return NULL;
+        [enc buildAccelerationStructure:tlas descriptor:desc scratchBuffer:scratch scratchBufferOffset:0];
+        [enc endEncoding];
+        return (__bridge_retained void *)tlas;
     }
 }

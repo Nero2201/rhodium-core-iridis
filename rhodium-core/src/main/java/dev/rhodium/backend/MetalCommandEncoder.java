@@ -680,4 +680,134 @@ public final class MetalCommandEncoder implements CommandEncoderBackend {
             MetalNative.computeEnd(enc);
         }
     }
+
+    // ---- Hardware Ray Tracing & MetalFX Ray-Tracing Denoiser ----
+
+    public long buildBlas(
+        MetalBuffer vertexBuf,
+        long vertexOffset,
+        int vertexStride,
+        int vertexFormat,
+        MetalBuffer indexBuf,
+        long indexOffset,
+        int indexType,
+        int triangleCount,
+        boolean opaque
+    ) {
+        ensureNotInPass("buildBlas");
+        return MetalNative.accelBuildBlas(
+            frame(),
+            vertexBuf.handle(), vertexOffset, vertexStride, vertexFormat,
+            indexBuf != null ? indexBuf.handle() : 0L, indexOffset, indexType,
+            triangleCount, opaque
+        );
+    }
+
+    public long buildTlas(
+        long[] blasHandles,
+        float[] transforms12,
+        int[] masks,
+        int[] userIds,
+        int instanceCount
+    ) {
+        ensureNotInPass("buildTlas");
+        return MetalNative.accelBuildTlas(frame(), blasHandles, transforms12, masks, userIds, instanceCount);
+    }
+
+    public void dispatchRayTracingCompute(
+        MetalComputePipeline pipeline,
+        int groupsX,
+        int groupsY,
+        int groupsZ,
+        long tlasHandle,
+        int tlasSlot,
+        long[] residentResources,
+        long[] bufferHandles,
+        long[] bufferOffsets,
+        long[] textureHandles,
+        long[] samplerHandles
+    ) {
+        ensureNotInPass("dispatchRayTracingCompute");
+        long enc = MetalNative.computeBegin(frame());
+        if (enc == 0L) {
+            throw new IllegalStateException("Failed to create MTLComputeCommandEncoder");
+        }
+        try {
+            MetalNative.computeSetPipeline(enc, pipeline.handle());
+            if (tlasHandle != 0L && tlasSlot >= 0) {
+                MetalNative.computeBindAccel(enc, tlasSlot, tlasHandle);
+            }
+            if (residentResources != null) {
+                for (long res : residentResources) {
+                    if (res != 0L) {
+                        MetalNative.computeUseResource(enc, res, false);
+                    }
+                }
+            }
+            if (bufferHandles != null) {
+                for (int i = 0; i < bufferHandles.length; i++) {
+                    if (bufferHandles[i] != 0L) {
+                        long off = (bufferOffsets != null && i < bufferOffsets.length) ? bufferOffsets[i] : 0L;
+                        MetalNative.computeBindBuffer(enc, i, bufferHandles[i], off);
+                    }
+                }
+            }
+            if (textureHandles != null) {
+                for (int i = 0; i < textureHandles.length; i++) {
+                    if (textureHandles[i] != 0L) {
+                        MetalNative.computeBindTexture(enc, i, textureHandles[i]);
+                    }
+                }
+            }
+            if (samplerHandles != null) {
+                for (int i = 0; i < samplerHandles.length && i < MetalConst.MAX_SAMPLERS; i++) {
+                    if (samplerHandles[i] != 0L) {
+                        MetalNative.computeBindSampler(enc, i, samplerHandles[i]);
+                    }
+                }
+            }
+            MetalNative.computeDispatch(
+                enc, groupsX, groupsY, groupsZ, pipeline.localSizeX(), pipeline.localSizeY(), pipeline.localSizeZ()
+            );
+        } finally {
+            MetalNative.computeEnd(enc);
+        }
+    }
+
+    public boolean encodeMetalFxDenoised(
+        MetalTexture colorTex,
+        MetalTexture depthTex,
+        MetalTexture motionTex,
+        MetalTexture diffuseAlbedoTex,
+        MetalTexture specularAlbedoTex,
+        MetalTexture normalTex,
+        MetalTexture roughnessTex,
+        MetalTexture specularHitDistTex,
+        MetalTexture reactiveTex,
+        MetalTexture outTex,
+        float[] worldToView16,
+        float[] viewToClip16,
+        float jitterX,
+        float jitterY,
+        boolean depthReversed,
+        boolean reset
+    ) {
+        ensureNotInPass("encodeMetalFxDenoised");
+        return device.upscaler().upscaleTemporalDenoised(
+            frame(),
+            colorTex.handle(), colorTex.getWidth(0), colorTex.getHeight(0), colorTex.metalFormat(),
+            depthTex.handle(), depthTex.metalFormat(),
+            motionTex.handle(), motionTex.metalFormat(),
+            diffuseAlbedoTex.handle(), diffuseAlbedoTex.metalFormat(),
+            specularAlbedoTex.handle(), specularAlbedoTex.metalFormat(),
+            normalTex.handle(), normalTex.metalFormat(),
+            roughnessTex.handle(), roughnessTex.metalFormat(),
+            specularHitDistTex != null ? specularHitDistTex.handle() : 0L,
+            specularHitDistTex != null ? specularHitDistTex.metalFormat() : MetalConst.FMT_INVALID,
+            reactiveTex != null ? reactiveTex.handle() : 0L,
+            reactiveTex != null ? reactiveTex.metalFormat() : MetalConst.FMT_INVALID,
+            outTex.handle(), outTex.getWidth(0), outTex.getHeight(0), outTex.metalFormat(),
+            worldToView16, viewToClip16, jitterX, jitterY, depthReversed, reset
+        );
+    }
 }

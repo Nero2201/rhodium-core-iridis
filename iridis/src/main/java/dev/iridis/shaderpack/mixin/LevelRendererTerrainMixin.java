@@ -18,6 +18,7 @@ import dev.rhodium.backend.MetalTexture;
 import dev.rhodium.backend.MetalTextureView;
 import dev.rhodium.nativebridge.MetalConst;
 import dev.iridis.shaderpack.IridisShaderpackMod;
+import dev.iridis.shaderpack.rt.RtWorldSceneManager;
 import dev.iridis.shaderpack.runtime.GeometryDrawCapture;
 import dev.iridis.shaderpack.runtime.IridisShaderpackConfig;
 import dev.iridis.shaderpack.runtime.PbrAtlasManager;
@@ -239,6 +240,23 @@ public abstract class LevelRendererTerrainMixin {
             } catch (Throwable ignored) {}
         }
 
+        // Build hardware RT 360-degree BLAS/TLAS scene when Iridis RT is active
+        RtWorldSceneManager.FrameScene rtScene = null;
+        if (dev != null && pipeline.isRayTracingActive() && viewArea != null && sectionRenderDispatcher != null) {
+            CameraRenderState camState = levelRenderState != null ? levelRenderState.cameraRenderState : null;
+            if (camState != null && camState.pos != null) {
+                var u = pipeline.uniforms();
+                int heldLvl = Math.max(u.heldBlockLightValue, u.heldBlockLightValue2);
+                int heldItem = u.heldBlockLightValue >= u.heldBlockLightValue2 ? u.heldItemId : u.heldItemId2;
+                rtScene = pipeline.rtRenderer().sceneManager().buildFrameScene(
+                    viewArea, sectionRenderDispatcher,
+                    camState.pos.x, camState.pos.y, camState.pos.z,
+                    pipeline.rtRenderer().rtRadiusChunks(),
+                    heldLvl, heldItem
+                );
+            }
+        }
+
         IridisShaderpackMod.setCapturedTerrainFrame(new TerrainDrawFrame(
             chunkInfosBuf,
             infosSlice.offset(),
@@ -257,7 +275,8 @@ public abstract class LevelRendererTerrainMixin {
             shadowTranslucent,
             shadowSectionCount,
             pbrHandles.normalTexHandle(),
-            pbrHandles.specularTexHandle()
+            pbrHandles.specularTexHandle(),
+            rtScene
         ));
     }
 

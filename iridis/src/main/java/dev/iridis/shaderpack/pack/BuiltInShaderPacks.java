@@ -1,17 +1,126 @@
 package dev.iridis.shaderpack.pack;
 
+import dev.iridis.shaderpack.rt.RtMaterialTable;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * Clean-room Apache-2.0 built-in Iris/OptiFine shaderpack bundled with Iridis so users can test
- * native Apple Silicon Metal shader execution ({@code GLSL → SPIR-V → MSL 3.1}) immediately out of
- * the box without downloading external packs first.
+ * Clean-room Apache-2.0 built-in shaderpacks bundled with Iridis:
+ * <ul>
+ *   <li>{@link #RT_ID} — Native Apple Metal 4.0 Hardware Ray Tracing ({@code MTLAccelerationStructure}
+ *       + {@code MTL4FXTemporalDenoisedScaler}) delivering RTX-style colored GI, emissive area
+ *       lighting, stained-glass colored shadows, and true 3D reflections.</li>
+ *   <li>{@link #ENHANCED_ID} — Lightweight post-processing pack for instant zero-config testing.</li>
+ * </ul>
  */
 public final class BuiltInShaderPacks {
+    public static final String RT_ID = "(internal) Iridis RT — Metal 4 Ray Tracing";
     public static final String ENHANCED_ID = "(internal) Iridis Enhanced";
 
     private BuiltInShaderPacks() {}
+
+    public static boolean isRtPack(ShaderPack pack) {
+        return pack != null && RT_ID.equals(pack.name());
+    }
+
+    public static ShaderPack createRtPack() {
+        Map<String, String> files = new LinkedHashMap<>();
+
+        files.put("shaders/block.properties", RtMaterialTable.generateBlockProperties());
+        files.put("shaders/item.properties", """
+            # Held item colored light IDs for Iridis RT
+            item.200 = minecraft:torch minecraft:campfire
+            item.201 = minecraft:lantern minecraft:jack_o_lantern
+            item.202 = minecraft:soul_torch minecraft:soul_lantern minecraft:soul_campfire
+            item.203 = minecraft:sea_lantern minecraft:conduit
+            item.204 = minecraft:glowstone minecraft:shroomlight
+            item.205 = minecraft:lava_bucket minecraft:magma_block minecraft:blaze_rod
+            item.206 = minecraft:redstone_torch minecraft:redstone_block
+            item.208 = minecraft:ochre_froglight
+            item.209 = minecraft:verdant_froglight
+            item.210 = minecraft:pearlescent_froglight
+            item.211 = minecraft:beacon minecraft:end_rod
+            item.212 = minecraft:amethyst_shard minecraft:amethyst_cluster minecraft:crying_obsidian
+            item.213 = minecraft:copper_bulb
+            """);
+
+        files.put("shaders/shaders.properties", """
+            # Iridis RT — Native Apple Silicon Metal 4.0 Hardware Ray Tracing (Apache-2.0)
+            profile.ULTRA_RTX=RT_GI_STRENGTH=1.35 RT_COLORED_LIGHTS_STRENGTH=1.35 RT_REFLECTION_MAX_ROUGHNESS=0.55 RT_RADIUS_CHUNKS=8 RT_SUN_SOFTNESS=0.028 RT_WATER_CAUSTICS RT_AUTO_PBR
+            profile.BALANCED=RT_GI_STRENGTH=1.15 RT_COLORED_LIGHTS_STRENGTH=1.20 RT_REFLECTION_MAX_ROUGHNESS=0.35 RT_RADIUS_CHUNKS=6 RT_SUN_SOFTNESS=0.024 RT_WATER_CAUSTICS RT_AUTO_PBR
+            profile.PERFORMANCE=RT_GI_STRENGTH=0.95 RT_COLORED_LIGHTS_STRENGTH=1.05 RT_REFLECTION_MAX_ROUGHNESS=0.26 RT_RADIUS_CHUNKS=5 RT_SUN_SOFTNESS=0.020 !RT_WATER_CAUSTICS RT_AUTO_PBR
+            """);
+
+        // Declarative options file parsed by ShaderPack so IridisShaderOptionsScreen exposes live RT tuning!
+        files.put("shaders/final.fsh", """
+            #version 120
+            #define RT_AUTO_PBR // Automatic RTX-style metallic/roughness materials for Vanilla blocks
+            #define RT_WATER_CAUSTICS // Ray-traced animated underwater caustics and refraction
+            #define RT_GI_STRENGTH 1.15 // [0.00 0.50 0.85 1.00 1.15 1.35 1.60]
+            #define RT_COLORED_LIGHTS_STRENGTH 1.20 // [0.00 0.50 0.85 1.05 1.20 1.35 1.60]
+            #define RT_REFLECTION_MAX_ROUGHNESS 0.35 // [0.15 0.26 0.35 0.55 0.75]
+            #define RT_RADIUS_CHUNKS 6 // [4 5 6 8 10]
+            #define RT_SUN_SOFTNESS 0.024 // [0.005 0.015 0.024 0.040 0.060]
+            #define RT_EXPOSURE 1.12 // [0.80 0.95 1.05 1.12 1.25 1.40]
+            #define RT_BLOOM_STRENGTH 0.24 // [0.00 0.12 0.24 0.38 0.55]
+
+            uniform sampler2D colortex0;
+            varying vec2 texcoord;
+            void main() {
+                gl_FragColor = texture2D(colortex0, texcoord);
+            }
+            """);
+
+        files.put("shaders/lang/en_us.lang", """
+            profile.ULTRA_RTX=Ultra RTX
+            profile.BALANCED=Balanced (Default)
+            profile.PERFORMANCE=Performance
+            option.RT_AUTO_PBR=Vanilla Auto-PBR Materials
+            option.RT_AUTO_PBR.comment=Automatically assigns physically-based metal, gem, glass, water, and rain-puddle materials to vanilla blocks.
+            option.RT_WATER_CAUSTICS=Ray-Traced Water Caustics
+            option.RT_WATER_CAUSTICS.comment=Computes animated refracted sunlight caustics on underwater terrain.
+            option.RT_GI_STRENGTH=Colored Global Illumination
+            option.RT_GI_STRENGTH.comment=Intensity of 1-bounce hardware ray-traced colored light bounce.
+            option.RT_COLORED_LIGHTS_STRENGTH=Colored Block Lights
+            option.RT_COLORED_LIGHTS_STRENGTH.comment=Intensity of hardware ray-traced colored shadows and glow from torches, lanterns, lava, redstone, and froglights.
+            option.RT_REFLECTION_MAX_ROUGHNESS=Reflection Roughness Cutoff
+            option.RT_REFLECTION_MAX_ROUGHNESS.comment=Maximum roughness for glossy ray-traced reflections (higher reflects more matte blocks).
+            option.RT_RADIUS_CHUNKS=Ray Tracing Radius (Chunks)
+            option.RT_RADIUS_CHUNKS.comment=360-degree TLAS chunk radius around the player for reflections, shadows, and GI.
+            option.RT_SUN_SOFTNESS=Sun Shadow Softness
+            option.RT_SUN_SOFTNESS.comment=Angular radius of the sun/moon area light (controls shadow penumbra softness).
+            option.RT_EXPOSURE=Exposure
+            option.RT_EXPOSURE.comment=Overall AgX filmic brightness multiplier.
+            option.RT_BLOOM_STRENGTH=HDR Bloom Intensity
+            option.RT_BLOOM_STRENGTH.comment=Soft glow around emissive blocks, stained glass sunbeams, and specular highlights.
+            """);
+
+        files.put("shaders/lang/de_de.lang", """
+            profile.ULTRA_RTX=Ultra RTX
+            profile.BALANCED=Ausgewogen (Standard)
+            profile.PERFORMANCE=Performance
+            option.RT_AUTO_PBR=Vanilla Auto-PBR Materialien
+            option.RT_AUTO_PBR.comment=Weist Vanilla-Blöcken automatisch physikalische Metall-, Edelstein-, Glas-, Wasser- und Pfützen-Materialien zu.
+            option.RT_WATER_CAUSTICS=Ray-Traced Wasser-Kaustiken
+            option.RT_WATER_CAUSTICS.comment=Berechnet animierte gebrochene Sonnenlicht-Kaustiken auf Unterwasser-Böden.
+            option.RT_GI_STRENGTH=Farbige Globale Beleuchtung (GI)
+            option.RT_GI_STRENGTH.comment=Stärke der farbigen Hardware-Raytracing-Lichtreflexion (1-Bounce GI).
+            option.RT_COLORED_LIGHTS_STRENGTH=Farbige Block-Lichter
+            option.RT_COLORED_LIGHTS_STRENGTH.comment=Stärke farbiger Hardware-RT-Schatten & Lichter von Fackeln, Laternen, Lava, Redstone und Froschlichtern.
+            option.RT_REFLECTION_MAX_ROUGHNESS=Reflexions-Rauheitsgrenze
+            option.RT_REFLECTION_MAX_ROUGHNESS.comment=Maximale Rauheit für Ray-Traced-Reflexionen (höhere Werte spiegeln auch mattere Blöcke).
+            option.RT_RADIUS_CHUNKS=Raytracing-Radius (Chunks)
+            option.RT_RADIUS_CHUNKS.comment=360°-TLAS-Radius in Chunks rund um den Spieler für Schatten, Reflexionen und GI.
+            option.RT_SUN_SOFTNESS=Sonnenschatten-Weichheit
+            option.RT_SUN_SOFTNESS.comment=Winkelradius der Sonne/Mond-Flächenlichtquelle für weiche Halbschatten.
+            option.RT_EXPOSURE=Belichtung
+            option.RT_EXPOSURE.comment=Gesamthelligkeit vor dem AgX-Filmic-Tonemapping.
+            option.RT_BLOOM_STRENGTH=HDR-Bloom-Stärke
+            option.RT_BLOOM_STRENGTH.comment=Weiches Leuchten um Lichtblöcke, Buntglas-Strahlen und Spiegelglanz.
+            """);
+
+        return ShaderPack.fromInMemoryFiles(RT_ID, null, files);
+    }
 
     public static ShaderPack createEnhancedPack() {
         Map<String, String> files = new LinkedHashMap<>();

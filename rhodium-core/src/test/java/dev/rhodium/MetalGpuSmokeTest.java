@@ -518,4 +518,191 @@ class MetalGpuSmokeTest {
             }
         }
     }
+
+    @Test
+    void hardwareRayTracingAndMetalFxDenoiserWorkOnAppleSilicon() throws Exception {
+        Assumptions.assumeTrue(MetalBackend.hasHardwareMetalDevice(), "Requires Apple Silicon Metal GPU (MTLGPUFamilyApple7+)");
+        MetalNative.load();
+        runHardwareRayTracingSuite(MetalConst.API_AUTO);
+        runHardwareRayTracingSuite(MetalConst.API_METAL_3);
+    }
+
+    private void runHardwareRayTracingSuite(int apiMode) {
+        long ctx = MetalNative.contextCreate(apiMode);
+        try (MetalDevice device = new MetalDevice(ctx, true)) {
+            if (!device.supportsRaytracing()) {
+                return;
+            }
+            MetalCommandEncoder enc = device.encoder();
+
+            // 1. Build a 2-triangle quad centered at z = -5.0 in object space, then translate by (0, 0, -2.0) in TLAS -> z = -7.0!
+            float[] verts = new float[] {
+                -2.0f, -2.0f, -5.0f,
+                 2.0f, -2.0f, -5.0f,
+                 2.0f,  2.0f, -5.0f,
+                -2.0f,  2.0f, -5.0f
+            };
+            short[] indices = new short[] { 0, 1, 2, 0, 2, 3 };
+
+            MetalBuffer vbuf = (MetalBuffer) device.createBuffer(() -> "rt_quad_vbuf", GpuBuffer.USAGE_VERTEX | GpuBuffer.USAGE_MAP_WRITE, verts.length * 4L);
+            MetalBuffer ibuf = (MetalBuffer) device.createBuffer(() -> "rt_quad_ibuf", GpuBuffer.USAGE_INDEX | GpuBuffer.USAGE_MAP_WRITE, indices.length * 2L);
+            assertNotEquals(0L, vbuf.gpuAddress(), "MetalBuffer must expose a valid 64-bit GPU address for RT");
+            for (int i = 0; i < verts.length; i++) {
+                MemoryUtil.memPutFloat(vbuf.contentsAddress() + i * 4L, verts[i]);
+            }
+            for (int i = 0; i < indices.length; i++) {
+                MemoryUtil.memPutShort(ibuf.contentsAddress() + i * 2L, indices[i]);
+            }
+
+            long blas = enc.buildBlas(vbuf, 0L, 12, MetalConst.RT_FMT_FLOAT3, ibuf, 0L, MetalConst.INDEX_UINT16, 2, true);
+            assertNotEquals(0L, blas, "Hardware BLAS build must succeed on " + device.metalVersionLabel());
+
+            float[] transform = new float[] {
+                1.0f, 0.0f, 0.0f,   // col 0
+                0.0f, 1.0f, 0.0f,   // col 1
+                0.0f, 0.0f, 1.0f,   // col 2
+                0.0f, 0.0f, -2.0f   // col 3 (translation -> z = -7.0)
+            };
+            long tlas = enc.buildTlas(new long[] { blas }, transform, new int[] { 0xFF }, new int[] { 42 }, 1);
+            assertNotEquals(0L, tlas, "Hardware TLAS build must succeed on " + device.metalVersionLabel());
+
+            // 2. Compile & dispatch an inline Metal Hardware Ray Tracing compute kernel!
+            String rtMsl = """
+                #include <metal_stdlib>
+                #include <metal_raytracing>
+                using namespace metal;
+                using namespace metal::raytracing;
+
+                kernel void rt_trace_main(
+                    instance_acceleration_structure tlas [[buffer(0)]],
+                    texture2d<float, access::write> outColor [[texture(0)]],
+                    texture2d<float, access::write> outHitDist [[texture(1)]],
+                    uint2 gid [[thread_position_in_grid]]
+                ) {
+                    if (gid.x >= outColor.get_width() || gid.y >= outColor.get_height()) return;
+                    float2 uv = (float2(gid) + 0.5) / float2(outColor.get_width(), outColor.get_height());
+                    float2 ndc = uv * 2.0 - 1.0;
+                    ray r;
+                    r.origin = float3(ndc.x * 4.0, ndc.y * 4.0, 0.0);
+                    r.direction = float3(0.0, 0.0, -1.0);
+                    r.min_distance = 0.01;
+                    r.max_distance = 100.0;
+
+                    intersector<triangle_data, instancing> inter;
+                    inter.assume_geometry_type(geometry_type::triangle);
+                    auto res = inter.intersect(r, tlas, 0xFF);
+                    if (res.type == intersection_type::triangle) {
+                        float distNorm = clamp(res.distance / 10.0, 0.0, 1.0); // expected 7.0 / 10.0 = 0.7
+                        float idOk = (res.user_instance_id == 42u) ? 1.0 : 0.0;
+                        outColor.write(float4(distNorm, idOk, 0.25, 1.0), gid);
+                        outHitDist.write(float4(res.distance, 0.0, 0.0, 1.0), gid);
+                    } else {
+                        outColor.write(float4(0.05, 0.1, 0.85, 1.0), gid);
+                        outHitDist.write(float4(100.0, 0.0, 0.0, 1.0), gid);
+                    }
+                }
+                """;
+
+            int w = 64, h = 64;
+            int outUsage = MetalConst.TEX_USAGE_SAMPLE | MetalConst.TEX_USAGE_STORAGE | MetalConst.TEX_USAGE_RENDER_TARGET;
+            MetalTexture rtColor = device.createExtendedTexture("rt_color", GpuFormat.RGBA8_UNORM, MetalConst.FMT_RGBA16_FLOAT, w, h, 1, 1, MetalConst.TEX_2D, outUsage);
+            MetalTexture rtHitDist = device.createExtendedTexture("rt_hitdist", GpuFormat.RGBA8_UNORM, MetalConst.FMT_R16_FLOAT, w, h, 1, 1, MetalConst.TEX_2D, outUsage);
+            MetalTexture rtColor8 = device.createExtendedTexture("rt_color8", GpuFormat.RGBA8_UNORM, MetalConst.FMT_RGBA8_UNORM, w, h, 1, 1, MetalConst.TEX_2D, outUsage);
+            MetalComputePipeline rtPso = MetalComputePipeline.compileMsl(device, "rt_smoke_pso", rtMsl, "rt_trace_main", MetalConst.MATH_FAST, 8, 8, 1);
+
+            enc.dispatchRayTracingCompute(
+                rtPso,
+                (w + 7) / 8, (h + 7) / 8, 1,
+                tlas, 0,
+                new long[] { blas },
+                null, null,
+                new long[] { rtColor8.handle(), rtHitDist.handle() },
+                null
+            );
+
+            MetalBuffer rb = (MetalBuffer) device.createBuffer(() -> "rt_rb", GpuBuffer.USAGE_COPY_DST | GpuBuffer.USAGE_MAP_READ, (long) w * h * 4L);
+            enc.copyTextureToBuffer(rtColor8, rb, 0L, 0, 0, 0, w, h);
+            enc.waitForGpuIdle();
+
+            // Center pixel (32, 32) -> ray origin (0, 0, 0) hits translated quad at z = -7.0 with user_instance_id = 42!
+            long centerOff = ((32L * w) + 32L) * 4L;
+            int hitR = Byte.toUnsignedInt(MemoryUtil.memGetByte(rb.contentsAddress() + centerOff));
+            int hitG = Byte.toUnsignedInt(MemoryUtil.memGetByte(rb.contentsAddress() + centerOff + 1L));
+            int hitB = Byte.toUnsignedInt(MemoryUtil.memGetByte(rb.contentsAddress() + centerOff + 2L));
+            // Corner pixel (0, 0) -> ray origin (-4, -4, 0) misses [-2, 2] quad -> deep sky blue!
+            int missR = Byte.toUnsignedInt(MemoryUtil.memGetByte(rb.contentsAddress()));
+            int missB = Byte.toUnsignedInt(MemoryUtil.memGetByte(rb.contentsAddress() + 2L));
+
+            System.out.printf("Hardware RT [%s]: center hit RGB=(%d,%d,%d) [dist=%.2f, idOk=%d], corner miss RGB=(%d,*,%d)%n",
+                device.metalVersionLabel(), hitR, hitG, hitB, (hitR / 255.0f) * 10.0f, hitG > 240 ? 1 : 0, missR, missB);
+
+            assertTrue(Math.abs(hitR - Math.round(0.7f * 255.0f)) <= 3, "Expected exact ray hit distance 7.0 (R~179), got R=" + hitR);
+            assertTrue(hitG > 245, "Expected exact user_instance_id == 42 (G=255), got G=" + hitG);
+            assertTrue(missB > 200 && missR < 30, "Expected corner ray miss sky blue, got R=" + missR + " B=" + missB);
+
+            // 3. Also verify Apple's Hardware Ray-Tracing Denoiser + Temporal Upscaler (MTL4FXTemporalDenoisedScaler)!
+            if (device.supportsMetalFxDenoiser()) {
+                int outW = 128, outH = 128;
+                MetalTexture depthTex = device.createExtendedTexture("dn_depth", GpuFormat.D32_FLOAT, MetalConst.FMT_DEPTH32_FLOAT, w, h, 1, 1, MetalConst.TEX_2D, MetalConst.TEX_USAGE_SAMPLE | MetalConst.TEX_USAGE_RENDER_TARGET);
+                MetalTexture motionTex = device.createExtendedTexture("dn_motion", GpuFormat.RGBA8_UNORM, MetalConst.FMT_RG16_FLOAT, w, h, 1, 1, MetalConst.TEX_2D, outUsage);
+                MetalTexture diffTex = device.createExtendedTexture("dn_diff", GpuFormat.RGBA8_UNORM, MetalConst.FMT_RGBA16_FLOAT, w, h, 1, 1, MetalConst.TEX_2D, outUsage);
+                MetalTexture specTex = device.createExtendedTexture("dn_spec", GpuFormat.RGBA8_UNORM, MetalConst.FMT_RGBA16_FLOAT, w, h, 1, 1, MetalConst.TEX_2D, outUsage);
+                MetalTexture normTex = device.createExtendedTexture("dn_norm", GpuFormat.RGBA8_UNORM, MetalConst.FMT_RGBA16_FLOAT, w, h, 1, 1, MetalConst.TEX_2D, outUsage);
+                MetalTexture roughTex = device.createExtendedTexture("dn_rough", GpuFormat.RGBA8_UNORM, MetalConst.FMT_R16_FLOAT, w, h, 1, 1, MetalConst.TEX_2D, outUsage);
+                MetalTexture dnOut = device.createExtendedTexture("dn_out", GpuFormat.RGBA8_UNORM, MetalConst.FMT_RGBA16_FLOAT, outW, outH, 1, 1, MetalConst.TEX_2D, outUsage);
+
+                enc.dispatchRayTracingCompute(
+                    rtPso,
+                    (w + 7) / 8, (h + 7) / 8, 1,
+                    tlas, 0,
+                    new long[] { blas },
+                    null, null,
+                    new long[] { rtColor.handle(), rtHitDist.handle() },
+                    null
+                );
+                enc.clearDepthTexture(depthTex, 0.5);
+                enc.clearColorTexture(motionTex, new Vector4f(0.0f, 0.0f, 0.0f, 0.0f));
+                enc.clearColorTexture(diffTex, new Vector4f(0.8f, 0.8f, 0.8f, 1.0f));
+                enc.clearColorTexture(specTex, new Vector4f(0.04f, 0.04f, 0.04f, 1.0f));
+                enc.clearColorTexture(normTex, new Vector4f(0.0f, 0.0f, 1.0f, 0.0f));
+                enc.clearColorTexture(roughTex, new Vector4f(0.3f, 0.0f, 0.0f, 1.0f));
+
+                float[] identity = new float[] {
+                    1, 0, 0, 0,
+                    0, 1, 0, 0,
+                    0, 0, 1, 0,
+                    0, 0, 0, 1
+                };
+                boolean dnOk1 = enc.encodeMetalFxDenoised(
+                    rtColor, depthTex, motionTex, diffTex, specTex, normTex, roughTex, rtHitDist, null, dnOut,
+                    identity, identity, 0.0f, 0.0f, false, true
+                );
+                boolean dnOk2 = enc.encodeMetalFxDenoised(
+                    rtColor, depthTex, motionTex, diffTex, specTex, normTex, roughTex, rtHitDist, null, dnOut,
+                    identity, identity, 0.0f, 0.0f, false, false
+                );
+                assertTrue(dnOk1 && dnOk2, "Hardware MTLFXTemporalDenoisedScaler encode should succeed on " + device.metalVersionLabel());
+                enc.waitForGpuIdle();
+                System.out.printf("Hardware MetalFX RT Denoiser [%s]: 64x64 -> 128x128 PASSED%n", device.metalVersionLabel());
+
+                dnOut.close();
+                roughTex.close();
+                normTex.close();
+                specTex.close();
+                diffTex.close();
+                motionTex.close();
+                depthTex.close();
+            }
+
+            rb.close();
+            rtPso.close();
+            rtColor8.close();
+            rtHitDist.close();
+            rtColor.close();
+            MetalNative.release(tlas);
+            MetalNative.release(blas);
+            ibuf.close();
+            vbuf.close();
+        }
+    }
 }

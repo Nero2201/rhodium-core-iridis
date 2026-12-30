@@ -18,6 +18,7 @@ public final class MetalBuffer implements GpuBuffer {
     private final MetalDevice device;
     private volatile long handle;
     private final long contentsAddress;
+    private final long gpuAddress;
     private final int usage;
     private final long size;
     private boolean closed;
@@ -27,6 +28,7 @@ public final class MetalBuffer implements GpuBuffer {
         this.device = device;
         this.handle = handle;
         this.contentsAddress = MetalNative.bufferContents(handle);
+        this.gpuAddress = MetalNative.bufferGpuAddress(handle);
         this.usage = usage;
         this.size = size;
     }
@@ -41,6 +43,10 @@ public final class MetalBuffer implements GpuBuffer {
 
     public long contentsAddress() {
         return contentsAddress;
+    }
+
+    public long gpuAddress() {
+        return gpuAddress;
     }
 
     /** Records an unsubmitted GPU {@code copyToBuffer} so CPU UMA readers see fresh staged bytes before submit. */

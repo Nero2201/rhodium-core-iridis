@@ -18,6 +18,10 @@ public final class MetalFxUpscaler implements AutoCloseable {
     private long frameGenHandle;
     private int fgInW, fgInH, fgOutW, fgOutH, fgColorFmt, fgDepthFmt, fgMotionFmt, fgOutFmt, fgUiFmt;
 
+    private long denoisedHandle;
+    private int dnInW, dnInH, dnOutW, dnOutH, dnColorFmt, dnDepthFmt, dnMotionFmt;
+    private int dnDiffFmt, dnSpecFmt, dnNormFmt, dnRoughFmt, dnHitFmt, dnReactFmt, dnOutFmt;
+
     public MetalFxUpscaler(long ctx) {
         this.ctx = ctx;
     }
@@ -137,6 +141,63 @@ public final class MetalFxUpscaler implements AutoCloseable {
         );
     }
 
+    public boolean upscaleTemporalDenoised(
+        long frameHandle,
+        long colorTex, int inW, int inH, int colorFmt,
+        long depthTex, int depthFmt,
+        long motionTex, int motionFmt,
+        long diffuseAlbedoTex, int diffuseAlbedoFmt,
+        long specularAlbedoTex, int specularAlbedoFmt,
+        long normalTex, int normalFmt,
+        long roughnessTex, int roughnessFmt,
+        long specularHitDistTex, int specularHitDistFmt,
+        long reactiveTex, int reactiveFmt,
+        long outTex, int outW, int outH, int outFmt,
+        float[] worldToView16, float[] viewToClip16,
+        float jitterX, float jitterY, boolean depthReversed, boolean reset
+    ) {
+        int effHitFmt = specularHitDistTex != 0L ? specularHitDistFmt : MetalConst.FMT_INVALID;
+        int effReactFmt = reactiveTex != 0L ? reactiveFmt : MetalConst.FMT_INVALID;
+        boolean recreated = false;
+        if (denoisedHandle == 0L
+            || dnInW != inW || dnInH != inH || dnOutW != outW || dnOutH != outH
+            || dnColorFmt != colorFmt || dnDepthFmt != depthFmt || dnMotionFmt != motionFmt
+            || dnDiffFmt != diffuseAlbedoFmt || dnSpecFmt != specularAlbedoFmt
+            || dnNormFmt != normalFmt || dnRoughFmt != roughnessFmt
+            || dnHitFmt != effHitFmt || dnReactFmt != effReactFmt || dnOutFmt != outFmt) {
+            releaseDenoised();
+            denoisedHandle = MetalNative.mfxDenoisedCreate(
+                ctx, inW, inH, outW, outH,
+                colorFmt, depthFmt, motionFmt,
+                diffuseAlbedoFmt, specularAlbedoFmt, normalFmt, roughnessFmt,
+                effHitFmt, effReactFmt, outFmt
+            );
+            dnInW = inW; dnInH = inH; dnOutW = outW; dnOutH = outH;
+            dnColorFmt = colorFmt; dnDepthFmt = depthFmt; dnMotionFmt = motionFmt;
+            dnDiffFmt = diffuseAlbedoFmt; dnSpecFmt = specularAlbedoFmt;
+            dnNormFmt = normalFmt; dnRoughFmt = roughnessFmt;
+            dnHitFmt = effHitFmt; dnReactFmt = effReactFmt; dnOutFmt = outFmt;
+            recreated = true;
+        }
+        if (denoisedHandle == 0L) {
+            return false;
+        }
+        return MetalNative.mfxDenoisedEncode(
+            frameHandle, denoisedHandle,
+            colorTex, depthTex, motionTex,
+            diffuseAlbedoTex, specularAlbedoTex, normalTex, roughnessTex,
+            specularHitDistTex, reactiveTex, outTex,
+            worldToView16, viewToClip16, jitterX, jitterY, depthReversed, reset || recreated
+        );
+    }
+
+    private void releaseDenoised() {
+        if (denoisedHandle != 0L) {
+            MetalNative.release(denoisedHandle);
+            denoisedHandle = 0L;
+        }
+    }
+
     private void releaseSpatial() {
         if (spatialHandle != 0L) {
             MetalNative.release(spatialHandle);
@@ -163,5 +224,6 @@ public final class MetalFxUpscaler implements AutoCloseable {
         releaseSpatial();
         releaseTemporal();
         releaseFrameGen();
+        releaseDenoised();
     }
 }

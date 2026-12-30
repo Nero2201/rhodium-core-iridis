@@ -31,12 +31,22 @@ Minecraft Java 26.4 on macOS renders through Vulkan on top of MoltenVK. That wor
 
 This repository splits the work into **two separate Fabric mods**:
 
-- **Rhodium Core** (`rhodium-core`) replaces Minecraft's graphics backend with a direct **Apple Metal 4.0 / Metal 3.2** implementation. No OpenGL, no Vulkan, no MoltenVK. It talks straight to Metal via Java 25 FFM and a small Objective-C bridge (`librhodium_metal.dylib`). If you just play Vanilla Minecraft and want higher framerates, lower frame times, and smoother 120 Hz ProMotion pacing, you can install Rhodium Core completely on its own.
-- **Iridis** (`iridis`) builds on top of Rhodium Core to load existing **Iris and OptiFine shaderpacks**. It translates pack GLSL to SPIR-V and Metal Shading Language (MSL) at runtime, caches compiled pipelines on disk, and wires up Apple Silicon hardware features like **MetalFX Spatial/Temporal upscaling** and **macOS 26+ MetalFX Frame Generation 2×**.
+- **Rhodium Core** (`rhodium-core`) replaces Minecraft's graphics backend with a direct **Apple Metal 4.0 / Metal 3.2** implementation — including native **Hardware Ray Tracing (`MTLAccelerationStructure` BLAS/TLAS)** and **`MTL4FXTemporalDenoisedScaler`**. No OpenGL, no Vulkan, no MoltenVK. It talks straight to Metal via Java 25 FFM and a small Objective-C bridge (`librhodium_metal.dylib`). If you just play Vanilla Minecraft and want higher framerates, lower frame times, and smoother 120 Hz ProMotion pacing, you can install Rhodium Core completely on its own.
+- **Iridis** (`iridis`) builds on top of Rhodium Core to load existing **Iris and OptiFine shaderpacks** — and now ships with **Iridis RT**, a built-in native **Metal 4.0 Hardware Ray Tracing** renderer (Minecraft RTX-style colored lighting, stained-glass sunlight, 1-bounce colored GI, and true 360° reflections) powered by Apple Silicon RT cores and the hardware MetalFX Ray-Tracing Denoiser.
 
 ## Screenshots
 
 <table>
+  <tr>
+    <td width="50%">
+      <img src="release/modrinth/screenshots/08_iridis_rt_colored_lights.png" alt="Iridis RT colored ray-traced lights and reflections" />
+      <br /><sub><b>Iridis RT (Metal 4 Ray Tracing)</b> — colored emissive shadows, mirror reflections &amp; <code>MTL4FXTemporalDenoisedScaler</code></sub>
+    </td>
+    <td width="50%">
+      <img src="release/modrinth/screenshots/09_iridis_rt_stained_glass_reflections.png" alt="Iridis RT stained-glass colored sunlight and metallic reflections" />
+      <br /><sub><b>Iridis RT (Daytime)</b> — colored stained-glass sunlight shafts, Auto-PBR metals &amp; ray-traced water</sub>
+    </td>
+  </tr>
   <tr>
     <td width="50%">
       <img src="release/modrinth/screenshots/02_bliss_lpv_metal4.png" alt="Bliss v2.1.2 on Metal 4.0" />
@@ -53,8 +63,8 @@ This repository splits the work into **two separate Fabric mods**:
       <br /><sub><b>Rhodium Core Settings</b> — Metal 4.0 / 3.2 switch, ProMotion pacing &amp; live GPU telemetry</sub>
     </td>
     <td width="50%">
-      <img src="release/modrinth/screenshots/06_iridis_shaders_ui.png" alt="Iridis Shaders &amp; MetalFX UI" />
-      <br /><sub><b>Iridis Shader Menu</b> — pack selector, MetalFX upscaling, render scale &amp; FrameGen 2×</sub>
+      <img src="release/modrinth/screenshots/10_iridis_rt_menu.png" alt="Iridis Shaders &amp; MetalFX UI with Iridis RT" />
+      <br /><sub><b>Iridis Shader Menu</b> — built-in Iridis RT, external Iris packs, MetalFX &amp; FrameGen 2×</sub>
     </td>
   </tr>
 </table>
@@ -77,9 +87,11 @@ This repository splits the work into **two separate Fabric mods**:
 - Split-present `MTL4CommandQueue` submission with lazy `CAMetalDrawable` acquisition so world rendering doesn't stall waiting for scanout.
 - Coalesced blit/mipmap passes, explicit `MTLResidencySet` tracking, and persistent `MTL4Archive` / `MTLBinaryArchive` disk caching (`rhodium-core-cache/`).
 - Zero-copy Unified Memory (UMA) buffer uploads and quantized **ProMotion 120 Hz** frame pacing.
+- **Native Metal 4.0 Hardware Ray Tracing (`MTLAccelerationStructure`):** BLAS/TLAS construction (`MTL4PrimitiveAccelerationStructureDescriptor` &amp; `MTL4InstanceAccelerationStructureDescriptor`), Metal 3.2 fallback, and hardware **`MTL4FXTemporalDenoisedScaler`** ray-tracing denoiser/upscaler.
 - Built-in settings screen (**Options → Video Settings → Rhodium Core Settings…**) and live F3 GPU telemetry.
 
 ### Iridis
+- **Built-in Iridis RT (Metal 4.0 Hardware Ray Tracing):** Minecraft RTX-style native path tracer with incremental per-chunk BLAS caching, 360° TLAS reflections (including behind-camera geometry), soft area sun/moon shadows with cutout leaf alpha-testing and **colored stained-glass sunlight transmission**, **colored ray-traced block lights** (torches, soul/sea lanterns, lava, redstone, froglights, held lights), 1-bounce colored GI, Auto-PBR metals/gems/rain puddles, Snell water refraction &amp; underwater caustics, AgX filmic tonemapping, and **Apple `MTL4FXTemporalDenoisedScaler`**.
 - Runtime **GLSL → SPIR-V → MSL** compiler with multi-threaded PSO compilation and disk caching (`iridis-cache/`).
 - Shadow maps, full MRT G-Buffers (`colortex0..15`), deferred/composite/final chains, compute shaders, SSBOs, 1D/2D/3D custom storage images, custom uniform expressions, and Overworld / Nether / End dimensions.
 - **LabPBR / OldPBR** resource pack support (`_n.png` normal &amp; `_s.png` specular mipmapped atlases).
@@ -101,6 +113,8 @@ Tested on an **Apple M4 Pro** (macOS 27.0, **2560×1440 Retina**, render distanc
 | Bliss v2.1.2 LPV (MetalFX Spatial 75%) | 118.8 FPS | 90.2 FPS | 8.31 ms |
 | Bliss v2.1.2 LPV (MetalFX Temporal 75%) | 93.3 FPS | 67.8 FPS | 10.82 ms |
 | Solas Shader V3.10 VX (MetalFX Temporal 75%) | 99.1 FPS | 69.3 FPS | 10.19 ms |
+| **Iridis RT — Metal 4 Hardware Ray Tracing** (MFX Denoiser 67%) | 37.1 FPS | — | 23.11 ms |
+| **Iridis RT — Metal 4 Hardware Ray Tracing** (MFX Denoiser 67% + FrameGen 2×) | 62.0 eff FPS | — | 27.55 ms |
 
 *Complementary Reimagined, Bliss v2.1.2, and Solas V3.10 are tested across the Overworld, Nether, and End. Other Iris/OptiFine packs may work out of the box too — if a pack fails to compile or renders strangely, please open an [issue](https://github.com/Nero2201/rhodium-core-iridis/issues) with your log and pack name.*
 
@@ -147,7 +161,7 @@ Useful Gradle tasks:
 - `./gradlew :iridis:runClient` — launch Minecraft with Rhodium Core + Iridis
 - Built JARs end up in `rhodium-core/build/libs/` and `iridis/build/libs/`.
 
-Pushing a version tag (`git tag v0.4.2 && git push origin v0.4.2`) triggers `.github/workflows/release.yml` on a `macos-26` runner to build and publish both JARs, sources, and SHA-256 checksums automatically.
+Pushing a version tag (`git tag v0.5.0 && git push origin v0.5.0`) triggers `.github/workflows/release.yml` on a `macos-26` runner to build and publish both JARs, sources, and SHA-256 checksums automatically.
 
 ## License & Acknowledgments
 

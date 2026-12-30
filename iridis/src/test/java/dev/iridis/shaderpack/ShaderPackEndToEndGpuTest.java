@@ -1746,4 +1746,58 @@ class ShaderPackEndToEndGpuTest {
             pbrNorm.close();
         }
     }
+
+    @Test
+    void iridisRtHardwareRayTracingCompilesAndExecutesOnMetal() throws Exception {
+        Assumptions.assumeTrue(MetalBackend.hasHardwareMetalDevice(), "Requires Apple Silicon Metal GPU (MTLGPUFamilyApple7+)");
+        ShaderPack rtPack = BuiltInShaderPacks.createRtPack();
+        assertTrue(BuiltInShaderPacks.isRtPack(rtPack));
+        assertTrue(rtPack.options().containsKey("RT_GI_STRENGTH"), "Iridis RT must expose live shaderpack options");
+        assertTrue(rtPack.properties().mappedBlockCount() > 50, "Iridis RT must map Auto-PBR & colored emitter block IDs");
+
+        MetalNative.load();
+        long ctx = MetalNative.contextCreate();
+        try (MetalDevice device = new MetalDevice(ctx, true);
+             ShaderPackPipeline pipe = ShaderPackPipeline.build(device, rtPack, "world0", Map.of(), 128, 128)) {
+            assertTrue(pipe.isRayTracingActive(), "Iridis RT pack must activate native Metal RT pipeline");
+            assertTrue(pipe.hasTerrainPasses(), "Iridis RT must capture terrain passes");
+            assertFalse(pipe.hasShadowPass(), "Iridis RT replaces raster shadow maps with hardware RT");
+            assertNotNull(pipe.rtRenderer());
+
+            MetalTexture outTex = device.createExtendedTexture(
+                "rt_e2e_out", GpuFormat.RGBA8_UNORM, MetalConst.FMT_RGBA8_UNORM,
+                128, 128, 1, 1, MetalConst.TEX_2D, MetalConst.TEX_USAGE_RENDER_TARGET | MetalConst.TEX_USAGE_SAMPLE
+            );
+            MetalBuffer rb = (MetalBuffer) device.createBuffer(
+                () -> "rt_e2e_rb", GpuBuffer.USAGE_COPY_DST | GpuBuffer.USAGE_MAP_READ, 128L * 128L * 4L
+            );
+
+            FrameUniforms u = pipe.uniforms();
+            u.modelView.identity();
+            u.projection.identity().perspective((float) Math.toRadians(70.0), 1.0f, 0.05f, 256.0f);
+            u.updateCelestialVectorsAndShadowMatrices(0.08f, -28.0f, 128.0f, 2.0f);
+            u.skyColor.set(0.45f, 0.68f, 1.0f);
+            u.fogColor.set(0.75f, 0.85f, 1.0f);
+
+            // Run 2 frames to verify temporal history + MTL4FXTemporalDenoisedScaler + AgX tonemap under Metal Validation
+            for (int f = 0; f < 2; f++) {
+                pipe.beginFrame(128, 128);
+                pipe.rtRenderer().executeStandaloneTestFrame(u, outTex, null);
+                assertFalse(pipe.hasFailed(), "Iridis RT frame " + f + " failed");
+            }
+
+            device.encoder().copyTextureToBuffer(outTex, rb, 0L, 0, 0, 0, 128, 128);
+            device.encoder().waitForGpuIdle();
+
+            // Upper sky pixel (OpenGL-oriented sceneColor: visual top is row 112) should show rich daytime Rayleigh blue sky
+            long px = rb.contentsAddress() + (112L * 128L + 64L) * 4L;
+            int r = Byte.toUnsignedInt(MemoryUtil.memGetByte(px));
+            int g = Byte.toUnsignedInt(MemoryUtil.memGetByte(px + 1));
+            int b = Byte.toUnsignedInt(MemoryUtil.memGetByte(px + 2));
+            assertTrue(b > 110 && b > r, "Iridis RT daytime sky must render bright Rayleigh blue, got RGB=(" + r + "," + g + "," + b + ")");
+
+            rb.close();
+            outTex.close();
+        }
+    }
 }

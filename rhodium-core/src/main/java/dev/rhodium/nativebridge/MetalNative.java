@@ -49,6 +49,7 @@ public final class MetalNative {
     // Buffers
     private static MethodHandle bufferCreate;
     private static MethodHandle bufferContents;
+    private static MethodHandle bufferGpuAddress;
 
     // Textures & samplers
     private static MethodHandle textureCreate;
@@ -126,9 +127,15 @@ public final class MetalNative {
     private static MethodHandle computeBindBuffer;
     private static MethodHandle computeBindTexture;
     private static MethodHandle computeBindSampler;
+    private static MethodHandle computeBindAccel;
+    private static MethodHandle computeUseResource;
     private static MethodHandle computeSetBytes;
     private static MethodHandle computeDispatch;
     private static MethodHandle computeEnd;
+
+    // Hardware Ray Tracing (BLAS / TLAS)
+    private static MethodHandle accelBuildBlas;
+    private static MethodHandle accelBuildTlas;
 
     // Surface & present
     private static MethodHandle layerSetup;
@@ -145,6 +152,8 @@ public final class MetalNative {
     private static MethodHandle mfxTemporalEncode;
     private static MethodHandle mfxFrameGenCreate;
     private static MethodHandle mfxFrameGenEncode;
+    private static MethodHandle mfxDenoisedCreate;
+    private static MethodHandle mfxDenoisedEncode;
 
     private MetalNative() {}
 
@@ -210,6 +219,7 @@ public final class MetalNative {
 
         bufferCreate = fn("rhodium_buffer_create", ADDRESS, ADDRESS, JAVA_LONG, JAVA_BOOLEAN);
         bufferContents = fn("rhodium_buffer_contents", ADDRESS, ADDRESS);
+        bufferGpuAddress = fn("rhodium_buffer_gpu_address", JAVA_LONG, ADDRESS);
 
         textureCreate = fn("rhodium_texture_create", ADDRESS,
             ADDRESS, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT);
@@ -289,10 +299,17 @@ public final class MetalNative {
         computeBindBuffer = fn("rhodium_compute_bind_buffer", null, ADDRESS, JAVA_INT, ADDRESS, JAVA_LONG);
         computeBindTexture = fn("rhodium_compute_bind_texture", null, ADDRESS, JAVA_INT, ADDRESS);
         computeBindSampler = fn("rhodium_compute_bind_sampler", null, ADDRESS, JAVA_INT, ADDRESS);
+        computeBindAccel = fn("rhodium_compute_bind_accel", null, ADDRESS, JAVA_INT, ADDRESS);
+        computeUseResource = fn("rhodium_compute_use_resource", null, ADDRESS, ADDRESS, JAVA_BOOLEAN);
         computeSetBytes = fn("rhodium_compute_set_bytes", null, ADDRESS, JAVA_INT, ADDRESS, JAVA_INT);
         computeDispatch = fn("rhodium_compute_dispatch", null,
             ADDRESS, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT);
         computeEnd = fn("rhodium_compute_end", null, ADDRESS);
+
+        accelBuildBlas = fn("rhodium_accel_build_blas", ADDRESS,
+            ADDRESS, ADDRESS, JAVA_LONG, JAVA_INT, JAVA_INT, ADDRESS, JAVA_LONG, JAVA_INT, JAVA_INT, JAVA_BOOLEAN);
+        accelBuildTlas = fn("rhodium_accel_build_tlas", ADDRESS,
+            ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_INT);
 
         layerSetup = fn("rhodium_layer_setup", null, ADDRESS, ADDRESS);
         layerConfigure = fn("rhodium_layer_configure", null, ADDRESS, JAVA_INT, JAVA_INT, JAVA_BOOLEAN);
@@ -313,6 +330,12 @@ public final class MetalNative {
         mfxFrameGenEncode = fn("rhodium_mfx_framegen_encode", JAVA_BOOLEAN,
             ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_BOOLEAN,
             JAVA_FLOAT, JAVA_FLOAT, JAVA_FLOAT, JAVA_FLOAT, JAVA_FLOAT, JAVA_BOOLEAN, JAVA_BOOLEAN);
+        mfxDenoisedCreate = fn("rhodium_mfx_denoised_create", ADDRESS,
+            ADDRESS, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT,
+            JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT);
+        mfxDenoisedEncode = fn("rhodium_mfx_denoised_encode", JAVA_BOOLEAN,
+            ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS,
+            ADDRESS, ADDRESS, JAVA_FLOAT, JAVA_FLOAT, JAVA_BOOLEAN, JAVA_BOOLEAN);
     }
 
     private static MemorySegment ptr(long address) {
@@ -454,6 +477,14 @@ public final class MetalNative {
     public static long bufferContents(long buffer) {
         try {
             return ((MemorySegment) bufferContents.invokeExact(ptr(buffer))).address();
+        } catch (Throwable t) {
+            throw rethrow(t);
+        }
+    }
+
+    public static long bufferGpuAddress(long buffer) {
+        try {
+            return (long) bufferGpuAddress.invokeExact(ptr(buffer));
         } catch (Throwable t) {
             throw rethrow(t);
         }
@@ -1071,6 +1102,83 @@ public final class MetalNative {
         }
     }
 
+    public static void computeBindAccel(long enc, int slot, long accel) {
+        try {
+            computeBindAccel.invokeExact(ptr(enc), slot, ptr(accel));
+        } catch (Throwable t) {
+            throw rethrow(t);
+        }
+    }
+
+    public static void computeUseResource(long enc, long resource, boolean writable) {
+        try {
+            computeUseResource.invokeExact(ptr(enc), ptr(resource), writable);
+        } catch (Throwable t) {
+            throw rethrow(t);
+        }
+    }
+
+    // ---- Hardware Ray Tracing Acceleration Structures ----
+
+    public static long accelBuildBlas(
+        long frame,
+        long vertexBuf,
+        long vertexOffset,
+        int vertexStride,
+        int vertexFormat,
+        long indexBuf,
+        long indexOffset,
+        int indexType,
+        int triangleCount,
+        boolean opaque
+    ) {
+        try {
+            return ((MemorySegment) accelBuildBlas.invokeExact(
+                ptr(frame), ptr(vertexBuf), vertexOffset, vertexStride, vertexFormat,
+                ptr(indexBuf), indexOffset, indexType, triangleCount, opaque
+            )).address();
+        } catch (Throwable t) {
+            throw rethrow(t);
+        }
+    }
+
+    public static long accelBuildTlas(
+        long frame,
+        long[] blasHandles,
+        float[] transforms12,
+        int[] masks,
+        int[] userIds,
+        int instanceCount
+    ) {
+        if (blasHandles == null || instanceCount <= 0) return 0L;
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment blasSeg = arena.allocate(ADDRESS, instanceCount);
+            for (int i = 0; i < instanceCount; i++) {
+                blasSeg.setAtIndex(ADDRESS, i, ptr(blasHandles[i]));
+            }
+            MemorySegment xfSeg = MemorySegment.NULL;
+            if (transforms12 != null && transforms12.length >= instanceCount * 12) {
+                xfSeg = arena.allocate(JAVA_FLOAT, (long) instanceCount * 12L);
+                MemorySegment.copy(transforms12, 0, xfSeg, JAVA_FLOAT, 0, instanceCount * 12);
+            }
+            MemorySegment maskSeg = MemorySegment.NULL;
+            if (masks != null && masks.length >= instanceCount) {
+                maskSeg = arena.allocate(JAVA_INT, instanceCount);
+                MemorySegment.copy(masks, 0, maskSeg, JAVA_INT, 0, instanceCount);
+            }
+            MemorySegment idSeg = MemorySegment.NULL;
+            if (userIds != null && userIds.length >= instanceCount) {
+                idSeg = arena.allocate(JAVA_INT, instanceCount);
+                MemorySegment.copy(userIds, 0, idSeg, JAVA_INT, 0, instanceCount);
+            }
+            return ((MemorySegment) accelBuildTlas.invokeExact(
+                ptr(frame), blasSeg, xfSeg, maskSeg, idSeg, instanceCount
+            )).address();
+        } catch (Throwable t) {
+            throw rethrow(t);
+        }
+    }
+
     public static void computeSetBytes(long enc, int slot, MemorySegment data, int len) {
         try {
             computeSetBytes.invokeExact(ptr(enc), slot, data, len);
@@ -1221,6 +1329,55 @@ public final class MetalNative {
                 ptr(frame), ptr(fg), ptr(colorTex), ptr(prevColorTex), ptr(depthTex), ptr(motionTex), ptr(outTex),
                 ptr(uiTex), uiComposited,
                 deltaTime, nearPlane, farPlane, fovDeg, aspect, depthReversed, reset
+            );
+        } catch (Throwable t) {
+            throw rethrow(t);
+        }
+    }
+
+    public static long mfxDenoisedCreate(
+        long ctx, int inW, int inH, int outW, int outH,
+        int colorFmt, int depthFmt, int motionFmt,
+        int diffuseAlbedoFmt, int specularAlbedoFmt, int normalFmt, int roughnessFmt,
+        int specularHitDistFmt, int reactiveFmt, int outFmt
+    ) {
+        try {
+            return ((MemorySegment) mfxDenoisedCreate.invokeExact(
+                ptr(ctx), inW, inH, outW, outH,
+                colorFmt, depthFmt, motionFmt,
+                diffuseAlbedoFmt, specularAlbedoFmt, normalFmt, roughnessFmt,
+                specularHitDistFmt, reactiveFmt, outFmt
+            )).address();
+        } catch (Throwable t) {
+            throw rethrow(t);
+        }
+    }
+
+    public static boolean mfxDenoisedEncode(
+        long frame, long scaler,
+        long colorTex, long depthTex, long motionTex,
+        long diffuseAlbedoTex, long specularAlbedoTex, long normalTex, long roughnessTex,
+        long specularHitDistTex, long reactiveTex, long outTex,
+        float[] worldToView16, float[] viewToClip16,
+        float jitterX, float jitterY, boolean depthReversed, boolean reset
+    ) {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment w2vSeg = MemorySegment.NULL;
+            if (worldToView16 != null && worldToView16.length >= 16) {
+                w2vSeg = arena.allocate(JAVA_FLOAT, 16);
+                MemorySegment.copy(worldToView16, 0, w2vSeg, JAVA_FLOAT, 0, 16);
+            }
+            MemorySegment v2cSeg = MemorySegment.NULL;
+            if (viewToClip16 != null && viewToClip16.length >= 16) {
+                v2cSeg = arena.allocate(JAVA_FLOAT, 16);
+                MemorySegment.copy(viewToClip16, 0, v2cSeg, JAVA_FLOAT, 0, 16);
+            }
+            return (boolean) mfxDenoisedEncode.invokeExact(
+                ptr(frame), ptr(scaler),
+                ptr(colorTex), ptr(depthTex), ptr(motionTex),
+                ptr(diffuseAlbedoTex), ptr(specularAlbedoTex), ptr(normalTex), ptr(roughnessTex),
+                ptr(specularHitDistTex), ptr(reactiveTex), ptr(outTex),
+                w2vSeg, v2cSeg, jitterX, jitterY, depthReversed, reset
             );
         } catch (Throwable t) {
             throw rethrow(t);

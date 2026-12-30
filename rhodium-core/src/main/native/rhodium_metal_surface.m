@@ -3,6 +3,7 @@
 #import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <MetalFX/MetalFX.h>
+#import <simd/simd.h>
 #import <QuartzCore/CAMetalLayer.h>
 #import <QuartzCore/CATransaction.h>
 #import <dispatch/dispatch.h>
@@ -526,6 +527,189 @@ bool rhodium_mfx_framegen_encode(
             }
 #endif
             [(id<MTLFXFrameInterpolator>)fg encodeToCommandBuffer:rhodium_frame_mtl_cmdbuf(frame_ptr)];
+            return true;
+        }
+        return false;
+    }
+}
+
+void *rhodium_mfx_denoised_create(
+    void *ctx_ptr,
+    int32_t in_w,
+    int32_t in_h,
+    int32_t out_w,
+    int32_t out_h,
+    int32_t color_fmt,
+    int32_t depth_fmt,
+    int32_t motion_fmt,
+    int32_t diffuse_albedo_fmt,
+    int32_t specular_albedo_fmt,
+    int32_t normal_fmt,
+    int32_t roughness_fmt,
+    int32_t specular_hit_dist_fmt,
+    int32_t reactive_fmt,
+    int32_t out_fmt
+) {
+    if (!ctx_ptr) return NULL;
+    @autoreleasepool {
+        if (@available(macOS 26.0, *)) {
+            if (NSClassFromString(@"MTLFXTemporalDenoisedScalerDescriptor") == nil) return NULL;
+            id<MTLDevice> device = rhodium_ctx_mtl_device(ctx_ptr);
+
+            MTLFXTemporalDenoisedScalerDescriptor *desc = [[MTLFXTemporalDenoisedScalerDescriptor alloc] init];
+            desc.inputWidth = (NSUInteger)in_w;
+            desc.inputHeight = (NSUInteger)in_h;
+            desc.outputWidth = (NSUInteger)out_w;
+            desc.outputHeight = (NSUInteger)out_h;
+            desc.colorTextureFormat = rhodium_to_mtl_format(color_fmt);
+            desc.depthTextureFormat = rhodium_to_mtl_format(depth_fmt);
+            desc.motionTextureFormat = rhodium_to_mtl_format(motion_fmt);
+            desc.diffuseAlbedoTextureFormat = rhodium_to_mtl_format(diffuse_albedo_fmt);
+            desc.specularAlbedoTextureFormat = rhodium_to_mtl_format(specular_albedo_fmt);
+            desc.normalTextureFormat = rhodium_to_mtl_format(normal_fmt);
+            desc.roughnessTextureFormat = rhodium_to_mtl_format(roughness_fmt);
+            desc.outputTextureFormat = rhodium_to_mtl_format(out_fmt);
+            desc.autoExposureEnabled = NO;
+            desc.requiresSynchronousInitialization = YES;
+
+            if (specular_hit_dist_fmt != RHODIUM_FMT_INVALID) {
+                desc.specularHitDistanceTextureEnabled = YES;
+                desc.specularHitDistanceTextureFormat = rhodium_to_mtl_format(specular_hit_dist_fmt);
+            }
+            if (reactive_fmt != RHODIUM_FMT_INVALID) {
+                desc.reactiveMaskTextureEnabled = YES;
+                desc.reactiveMaskTextureFormat = rhodium_to_mtl_format(reactive_fmt);
+            }
+
+#if RHODIUM_HAS_METAL4_SDK
+            if (rhodium_ctx_is_metal4(ctx_ptr)) {
+                if (![MTLFXTemporalDenoisedScalerDescriptor supportsMetal4FX:device]) return NULL;
+                id<MTL4FXTemporalDenoisedScaler> s4 = [desc newTemporalDenoisedScalerWithDevice:device
+                                                                                       compiler:rhodium_ctx_mtl4_utility_compiler(ctx_ptr)];
+                if (!s4) return NULL;
+                return (__bridge_retained void *)s4;
+            }
+#endif
+            if (![MTLFXTemporalDenoisedScalerDescriptor supportsDevice:device]) return NULL;
+            id<MTLFXTemporalDenoisedScaler> s3 = [desc newTemporalDenoisedScalerWithDevice:device];
+            if (!s3) return NULL;
+            return (__bridge_retained void *)s3;
+        }
+        return NULL;
+    }
+}
+
+static inline simd_float4x4 rhodium_load_mat4(const float *m) {
+    if (!m) return matrix_identity_float4x4;
+    return (simd_float4x4){{
+        simd_make_float4(m[0],  m[1],  m[2],  m[3]),
+        simd_make_float4(m[4],  m[5],  m[6],  m[7]),
+        simd_make_float4(m[8],  m[9],  m[10], m[11]),
+        simd_make_float4(m[12], m[13], m[14], m[15])
+    }};
+}
+
+bool rhodium_mfx_denoised_encode(
+    void *frame_ptr,
+    void *scaler_ptr,
+    void *color_tex_ptr,
+    void *depth_tex_ptr,
+    void *motion_tex_ptr,
+    void *diffuse_albedo_tex_ptr,
+    void *specular_albedo_tex_ptr,
+    void *normal_tex_ptr,
+    void *roughness_tex_ptr,
+    void *specular_hit_dist_tex_ptr,
+    void *reactive_tex_ptr,
+    void *out_tex_ptr,
+    const float *world_to_view_16,
+    const float *view_to_clip_16,
+    float jitter_x,
+    float jitter_y,
+    bool depth_reversed,
+    bool reset
+) {
+    if (!frame_ptr || !scaler_ptr || !color_tex_ptr || !depth_tex_ptr || !motion_tex_ptr
+        || !diffuse_albedo_tex_ptr || !specular_albedo_tex_ptr || !normal_tex_ptr
+        || !roughness_tex_ptr || !out_tex_ptr) {
+        return false;
+    }
+    @autoreleasepool {
+        if (@available(macOS 26.0, *)) {
+            id<MTLFXTemporalDenoisedScalerBase> scaler = (__bridge id<MTLFXTemporalDenoisedScalerBase>)scaler_ptr;
+            id<MTLTexture> colorTex = (__bridge id<MTLTexture>)color_tex_ptr;
+            id<MTLTexture> depthTex = (__bridge id<MTLTexture>)depth_tex_ptr;
+            id<MTLTexture> motionTex = (__bridge id<MTLTexture>)motion_tex_ptr;
+            id<MTLTexture> diffTex = (__bridge id<MTLTexture>)diffuse_albedo_tex_ptr;
+            id<MTLTexture> specTex = (__bridge id<MTLTexture>)specular_albedo_tex_ptr;
+            id<MTLTexture> normTex = (__bridge id<MTLTexture>)normal_tex_ptr;
+            id<MTLTexture> roughTex = (__bridge id<MTLTexture>)roughness_tex_ptr;
+            id<MTLTexture> outTex = (__bridge id<MTLTexture>)out_tex_ptr;
+
+            if ((colorTex.usage & scaler.colorTextureUsage) != scaler.colorTextureUsage) return false;
+            if ((depthTex.usage & scaler.depthTextureUsage) != scaler.depthTextureUsage) return false;
+            if ((motionTex.usage & scaler.motionTextureUsage) != scaler.motionTextureUsage) return false;
+            if ((diffTex.usage & scaler.diffuseAlbedoTextureUsage) != scaler.diffuseAlbedoTextureUsage) return false;
+            if ((specTex.usage & scaler.specularAlbedoTextureUsage) != scaler.specularAlbedoTextureUsage) return false;
+            if ((normTex.usage & scaler.normalTextureUsage) != scaler.normalTextureUsage) return false;
+            if ((roughTex.usage & scaler.roughnessTextureUsage) != scaler.roughnessTextureUsage) return false;
+            if ((outTex.usage & scaler.outputTextureUsage) != scaler.outputTextureUsage) return false;
+
+            if (specular_hit_dist_tex_ptr != NULL && scaler.specularHitDistanceTextureFormat != MTLPixelFormatInvalid) {
+                id<MTLTexture> hitTex = (__bridge id<MTLTexture>)specular_hit_dist_tex_ptr;
+                if ((hitTex.usage & scaler.specularHitDistanceTextureUsage) != scaler.specularHitDistanceTextureUsage) return false;
+                scaler.specularHitDistanceTexture = hitTex;
+            } else {
+                scaler.specularHitDistanceTexture = nil;
+            }
+
+            if (reactive_tex_ptr != NULL && scaler.reactiveMaskTextureFormat != MTLPixelFormatInvalid) {
+                id<MTLTexture> reactTex = (__bridge id<MTLTexture>)reactive_tex_ptr;
+                MTLTextureUsage reqReact = 0;
+#if defined(__MAC_27_0) && __MAC_OS_X_VERSION_MAX_ALLOWED >= __MAC_27_0
+                if (@available(macOS 27.0, *)) {
+                    reqReact = scaler.reactiveMaskTextureUsage;
+                } else
+#endif
+                {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+                    reqReact = scaler.reactiveTextureUsage;
+#pragma clang diagnostic pop
+                }
+                if ((reactTex.usage & reqReact) != reqReact) return false;
+                scaler.reactiveMaskTexture = reactTex;
+            } else {
+                scaler.reactiveMaskTexture = nil;
+            }
+
+            scaler.colorTexture = colorTex;
+            scaler.depthTexture = depthTex;
+            scaler.motionTexture = motionTex;
+            scaler.diffuseAlbedoTexture = diffTex;
+            scaler.specularAlbedoTexture = specTex;
+            scaler.normalTexture = normTex;
+            scaler.roughnessTexture = roughTex;
+            scaler.outputTexture = outTex;
+            scaler.preExposure = 1.0f;
+            scaler.jitterOffsetX = jitter_x;
+            scaler.jitterOffsetY = jitter_y;
+            scaler.motionVectorScaleX = 1.0f;
+            scaler.motionVectorScaleY = 1.0f;
+            scaler.depthReversed = depth_reversed ? YES : NO;
+            scaler.shouldResetHistory = reset ? YES : NO;
+            scaler.worldToViewMatrix = rhodium_load_mat4(world_to_view_16);
+            scaler.viewToClipMatrix = rhodium_load_mat4(view_to_clip_16);
+
+#if RHODIUM_HAS_METAL4_SDK
+            if (rhodium_frame_is_metal4(frame_ptr)) {
+                rhodium_frame_flush_for_mfx(frame_ptr);
+                [(id<MTL4FXTemporalDenoisedScaler>)scaler encodeToCommandBuffer:rhodium_frame_mtl4_cmdbuf(frame_ptr)];
+                rhodium_frame_mark_post_mfx_barrier(frame_ptr);
+                return true;
+            }
+#endif
+            [(id<MTLFXTemporalDenoisedScaler>)scaler encodeToCommandBuffer:rhodium_frame_mtl_cmdbuf(frame_ptr)];
             return true;
         }
         return false;

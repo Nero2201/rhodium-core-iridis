@@ -1,104 +1,102 @@
 <!--
-  Modrinth Listing Metadata (Copy into Modrinth Project Settings)
-  ===============================================================
-  Project Name: Iridis
-  Slug:         iridis-shaders
-  Summary:      Iris & OptiFine shaderpack loader for Apple Silicon on Rhodium Core Native Metal 4.0 — featuring Metal4FX Temporal upscaling, Frame Generation 2x, Compute/SSBO, and LabPBR.
-  Categories:   Optimization, Graphics / Shaders (Decoration / Utility)
-  Environment:  Client-side only
-  Loader:       Fabric
-  MC Version:   26.4
-  Dependencies: Required -> Rhodium Core (>=0.4.1)
-  License:      Apache-2.0
-  Icon:         release/modrinth/iridis/icon.png (512x512)
+  Modrinth Project Settings (Copy into Modrinth Dashboard)
+  ========================================================
+  Project Name:  Iridis
+  URL Slug:      iridis-shaders   (Note: matches fabric.mod.json homepage/modmenu link!)
+  Summary:       Iris & OptiFine shaderpack loader for Apple Silicon on Rhodium Core Metal 4.0 — with MetalFX Temporal/Spatial upscaling, Frame Generation 2x, Compute/SSBO, and LabPBR.
+  Categories:    Optimization, Decoration (or Utility)
+  Environment:   Client-side only
+  Loader:        Fabric
+  Game Version:  26.4
+  Dependencies:  Required -> Rhodium Core (rhodium-core >= 0.5.0)
+  License:       Apache-2.0
+  Source URL:    https://github.com/Nero2201/rhodium-core-iridis
+  Issues URL:    https://github.com/Nero2201/rhodium-core-iridis/issues
+  Icon:          release/modrinth/iridis/icon.png (512x512)
+  Upload JAR:    release/modrinth/jars/iridis-0.5.0+mc26.4.jar
 
-  Recommended Gallery Images & Captions:
-  1. screenshots/01_complementary_metal4.png
-     "Complementary Reimagined r5.10.1 (COLORED_LIGHTING=128) running natively on Apple Metal 4.0 with Metal4FX Temporal upscaling and Frame Generation 2x."
-  2. screenshots/02_bliss_lpv_metal4.png
-     "Bliss v2.1.2 (LPV volumetric clouds & reflections) running on Iridis + Rhodium Core Metal 4.0 (2560x1440 Retina)."
-  3. screenshots/03_solas_vx_metal4.png
-     "Solas Shader V3.10 (VX lighting & water reflections) running natively on Apple Silicon Metal 4.0."
-  4. screenshots/06_iridis_shaders_ui.png
-     "Modern dark-translucent Iridis Shaders & MetalFX dashboard with floating dropdown menus, live GPU telemetry, and instant pack switching."
-  5. screenshots/07_complementary_f3_metal4.png
-     "Live F3 telemetry showing Metal 4.0, MTLResidencySet, Metal4FX Temporal upscaling, and Hardware Frame Generation 2x."
+  Gallery Uploads & Captions:
+  1. release/modrinth/screenshots/08_iridis_rt_colored_lights.png
+     "Iridis RT (Built-in Metal 4.0 Hardware Ray Tracing) — colored emissive area lights, ray-traced pillar shadows, mirror water reflections, and Apple MTL4FXTemporalDenoisedScaler."
+  2. release/modrinth/screenshots/09_iridis_rt_stained_glass_reflections.png
+     "Iridis RT (Daytime) — colored stained-glass sunlight transmission, Auto-PBR metallic/gem reflections, and ray-traced water."
+  3. release/modrinth/screenshots/01_complementary_metal4.png
+     "Complementary Reimagined r5.10.1 (COLORED_LIGHTING=128) running natively on Apple Metal 4.0 with MetalFX Temporal upscaling and Frame Generation 2x."
+  4. release/modrinth/screenshots/02_bliss_lpv_metal4.png
+     "Bliss v2.1.2 (LPV volumetric clouds & water reflections) running on Iridis + Rhodium Core Metal 4.0 (2560x1440 Retina)."
+  5. release/modrinth/screenshots/03_solas_vx_metal4.png
+     "Solas Shader V3.10 (VX lighting & compute custom images) running natively on Apple Silicon Metal 4.0."
+  6. release/modrinth/screenshots/10_iridis_rt_menu.png
+     "Iridis Shaders & MetalFX dashboard featuring built-in Iridis RT, floating dropdown menus, and live GPU telemetry."
+  7. release/modrinth/screenshots/07_complementary_f3_metal4.png
+     "Live F3 telemetry showing Metal 4.0, MTLResidencySet, MetalFX Temporal upscaling, and Hardware Frame Generation 2x."
 -->
 
-# Iridis — Native Apple Metal Shaderpack Loader for Minecraft 26.4
+![Complementary Reimagined on Apple Metal 4.0](https://raw.githubusercontent.com/Nero2201/rhodium-core-iridis/main/release/modrinth/screenshots/01_complementary_metal4.png)
 
-**Iridis** brings **Iris & OptiFine shaderpacks** natively to **Apple Silicon** without OpenGL, Vulkan, or MoltenVK — built directly on top of **[Rhodium Core](https://modrinth.com/mod/rhodium-core)**'s native **Apple Metal 4.0 & Metal 3.2** backend.
+**Iridis** brings **Iris & OptiFine shaderpacks** natively to **Apple Silicon** without OpenGL, Vulkan, or MoltenVK — built on top of **[Rhodium Core](https://modrinth.com/mod/rhodium-core)**'s native Apple Metal 4.0 & Metal 3.2 backend.
 
-Drop your favorite Iris/OptiFine `.zip` shaderpacks into `shaderpacks/`, press **`O`**, and experience real-time shadows, volumetric lighting, water reflections, Compute/SSBO floodfill lighting, **Apple MetalFX Temporal upscaling**, and **macOS 26+ Hardware Frame Generation 2×** directly on your Mac's GPU.
+Drop your `.zip` shaderpacks into `shaderpacks/`, press **`O`**, and run real-time shadows, volumetric lighting, water reflections, compute floodfill lighting, **Apple MetalFX upscaling**, and **macOS 26+ Hardware Frame Generation 2×** directly on your Mac's GPU.
 
-> **Required Dependency:** Iridis requires **[Rhodium Core](https://modrinth.com/mod/rhodium-core) `0.4.1+`** installed in your `mods/` folder.
-
----
-
-## Key Features
-
-- **Real-Time GLSL → SPIR-V → MSL 4.0 Compiler Pipeline:**
-  - Compiles Iris & OptiFine shaderpacks directly to native Apple Silicon Metal shaders with multi-threaded parallel PSO compilation and persistent disk caching (`iridis-cache/spirv/` + Rhodium Core `MTL4Archive`).
-  - Full multi-dimension support: **Overworld (`world0`)**, **Nether (`world-1`)**, and **The End (`world1`)**.
-- **Next-Gen Iris Pipeline Features:**
-  - Dynamic **Shadow Maps** (`shadowtex0/1`, `shadowcolor0/1`, entity & terrain shadow casting) and full MRT **G-Buffer** (`colortex0..15`), **Deferred**, **Composite**, and **Final** passes.
-  - **Compute Shaders**, **1D / 2D / 3D Custom Storage Images (`imageLoad`/`imageStore`)**, **SSBOs (`bufferObject`)**, and **Custom Uniform Expressions** (`shaders.properties`).
-  - **LabPBR / OldPBR** resource pack support (`_n.png` normal maps & `_s.png` specular/roughness mipmapped GPU atlases) with zero overhead on vanilla textures.
-  - Includes a lightweight built-in shaderpack (**Iridis Enhanced**) out of the box.
-- **Hardware Apple Metal4FX / MetalFX Upscaling:**
-  - **MetalFX Temporal:** 16-phase Halton(2, 3) subpixel jitter, hardware motion vectors, depth, and reactive mask — crisp 4K / 5K output from 50%–85% internal resolution.
-  - **MetalFX Spatial:** Ultra-fast (~0.4 ms) single-frame hardware upscaler.
-  - **Auto Dynamic Resolution:** Automatically adapts render scale (50%–100%) to hold your target ProMotion framerate (60 / 90 / 120 / 144 FPS).
-- **Hardware MetalFX Frame Generation 2× (`macOS 26+`):**
-  - Powered by Apple's native **`MTL4FXFrameInterpolator` / `MTLFXFrameInterpolator`**.
-  - **HUD-Safe `uiTexture` Decompositing:** Separates the 3D world from the 2D HUD so your crosshair, hotbar, chat, and F3 text stay **100% razor-sharp** at 2× display cadence!
-- **Modern Dropdown UI & Iris-Style Hotkeys:**
-  - Clean 2-column dark translucent dashboard with **real floating dropdown menus** (no click-cycling!) for MetalFX mode, Render Scale, Target FPS, Quality Profiles, and hierarchical shaderpack options.
-  - Full English (`en_us`) and German (`de_de`) UI localization.
-  - Standard hotkeys: **`O`** (Open Shader Menu), **`K`** (Toggle Shaders ON/OFF), **`R`** (Reload Active Shaderpack).
+> **Required Dependency:** Install **[Rhodium Core](https://modrinth.com/mod/rhodium-core) `0.5.0+`** alongside Iridis.
 
 ---
 
-## Verified Shaderpacks & Apple M4 Pro Benchmarks (2560×1440 Retina · Metal 4.0)
+### Features
 
-Measured on **Apple M4 Pro** (macOS 27.0, `2560×1440` Retina, `renderDistance=12`, `VSync=OFF`, no debug layers, `0` skipped programs & `0` Metal validation errors):
+- **Built-In `Iridis RT` (Native Metal 4.0 Hardware Ray Tracing):**
+  - Minecraft RTX-style hardware path tracing directly on Apple Silicon RT cores (`MTLAccelerationStructure` BLAS/TLAS + **`MTL4FXTemporalDenoisedScaler`**) — ready out of the box with zero external downloads.
+  - Colored ray-traced block lights (torches, soul/sea lanterns, lava, redstone, froglights, amethyst, portals, held light), colored stained-glass sunlight transmission, 1-bounce colored GI, Auto-PBR metals/gems/rain puddles, true 360° reflections, Snell water refraction + caustics, and AgX filmic tonemapping.
+- **Runtime GLSL → SPIR-V → MSL Compiler:**
+  - Compiles Iris & OptiFine shaderpacks directly to Apple Silicon Metal shaders with multi-threaded PSO compilation and disk caching (`iridis-cache/` + Rhodium Core `MTL4Archive`).
+  - Full **Overworld**, **Nether**, and **The End** dimension support.
+- **Modern Shaderpack Pipeline:**
+  - Dynamic shadow maps (`shadowtex0/1`, `shadowcolor0/1`), full MRT G-Buffers (`colortex0..15`), deferred, composite, and final passes.
+  - **Compute shaders**, **SSBOs**, **1D / 2D / 3D custom storage images**, custom uniform expressions, and **LabPBR / OldPBR** resource packs (`_n.png` / `_s.png` mipmapped atlases).
+  - Includes a lightweight built-in shaderpack (**Iridis Enhanced**).
+- **Apple Silicon MetalFX Upscaling & Frame Generation:**
+  - **MetalFX Spatial** (~0.4 ms single-frame upscaling) and **MetalFX Temporal** (Halton jitter + hardware motion vectors + reactive mask).
+  - **Auto Dynamic Resolution** scaling between 50%–100% to hold 60 / 90 / 120 / 144 FPS.
+  - **Hardware Frame Generation 2×** on macOS 26+ (`MTL4FXFrameInterpolator`) with native `uiTexture` separation so your crosshair, hotbar, chat, and F3 overlay stay completely sharp.
+- **Dropdown UI & Hotkeys:**
+  - Press **`O`** (open menu), **`K`** (toggle shaders on/off), or **`R`** (reload active pack). Full English & German UI.
 
-| Shaderpack & Mode | Avg FPS | 1% Low FPS | GPU Time | Features Verified on Metal 4.0 |
-|---|---:|---:|---:|---|
-| **Complementary Reimagined r5.10.1** (`CL=128`, Native 1440p) | **116.2 FPS** *(peak 119.9)* | **80.7 FPS** | **8.57 ms** | 31 programs, Shadow, Compute, 3× Custom Storage Images |
-| **Complementary Reimagined** (`CL=128`, Metal4FX Spatial 75%) | **119.8 FPS** | **96.2 FPS** | **7.63 ms** | 1080p → 1440p Hardware Metal4FX Spatial |
-| **Complementary Reimagined** (`CL=128`, Metal4FX Temporal 75%) | **110.5 FPS** | **83.0 FPS** | **9.14 ms** | 1080p → 1440p Halton Temporal + Reactive Mask |
-| **Complementary Reimagined** (Temporal 75% + FrameGen 2×) | **91.5 eff FPS** *(45.8 base)* | — | **12.57 ms** | Hardware `MTL4FXFrameInterpolator` + HUD-safe `uiTexture` |
-| **Bliss v2.1.2 (LPV)** (Metal4FX Spatial 75%) | **118.8 FPS** | **90.2 FPS** | **8.31 ms** | 35 programs, Volumetric Clouds, LPV, Custom Uniforms |
-| **Bliss v2.1.2 (LPV)** (Metal4FX Temporal 75%) | **93.3 FPS** | **67.8 FPS** | **10.82 ms** | 1080p → 1440p Hardware Metal4FX Temporal |
-| **Solas Shader V3.10 (VX)** (Metal4FX Spatial 75%) | **98.7 FPS** | **75.5 FPS** | **10.21 ms** | 25 programs, VX Lighting, Compute, 3× Custom Storage Images |
-| **Solas Shader V3.10 (VX)** (Metal4FX Temporal 75%) | **99.1 FPS** | **69.3 FPS** | **10.19 ms** | 1080p → 1440p Hardware Metal4FX Temporal |
-| **Iridis Enhanced (Built-in)** | **120+ FPS** | — | **~3.5 ms** | 3 programs, instant zero-config Metal4FX |
+![Iridis RT Colored Lights & Reflections](https://raw.githubusercontent.com/Nero2201/rhodium-core-iridis/main/release/modrinth/screenshots/08_iridis_rt_colored_lights.png)
 
-*All 3 external packs are also verified across **Overworld**, **Nether**, and **The End** with **0 compile errors** and **0 Metal API validation errors**.*
-
----
-
-## Installation
-
-1. Install **Fabric Loader** for **Minecraft 26.4** on an **Apple Silicon Mac** with **ARM64 Java 25+**.
-2. Place **both** JARs in your `mods/` folder:
-   - `rhodium-core-0.4.1+mc26.4.jar` *(Required native Metal 4.0 / 3.2 backend)*
-   - `iridis-0.4.1+mc26.4.jar` *(Shaderpack loader)*
-3. Place any Iris/OptiFine `.zip` shaderpacks into your `shaderpacks/` folder (you can also click **Folder** inside the Iridis menu).
-4. Press **`O`** in-game or open **Options → Video Settings → Shaders & MetalFX…** to select a pack, tweak options, and enable MetalFX Temporal / FrameGen 2×!
+![Iridis Shaders & MetalFX Menu](https://raw.githubusercontent.com/Nero2201/rhodium-core-iridis/main/release/modrinth/screenshots/10_iridis_rt_menu.png)
 
 ---
 
-## Requirements & Compatibility
+### Tested Shaderpacks & Benchmarks (Apple M4 Pro · 2560×1440 Retina)
 
-- **Required Mod:** [Rhodium Core](https://modrinth.com/mod/rhodium-core) `0.4.1+`
-- **Hardware:** Apple Silicon Mac (`M1` or newer; `M3` / `M4 Pro` recommended for high-resolution shaders)
-- **OS:** macOS 14.0+ (macOS 26.0+ recommended for **Metal 4.0** & **Hardware Frame Generation 2×**)
-- **Incompatible with:** Sodium, Iris (replaced directly by Rhodium Core + Iridis; includes an embedded Iris API compatibility layer)
+Measured on macOS 27.0 (`renderDistance=12`, `VSync=OFF`, Metal 4.0):
+
+| Shaderpack & Mode | Avg FPS | 1% Low | GPU Time |
+| --- | ---: | ---: | ---: |
+| **Complementary Reimagined r5.10.1** (`CL=128`, Native 1440p) | 116.2 FPS | 80.7 FPS | 8.57 ms |
+| **Complementary Reimagined** (`CL=128`, MetalFX Spatial 75%) | 119.8 FPS | 96.2 FPS | 7.63 ms |
+| **Complementary Reimagined** (`CL=128`, MetalFX Temporal 75%) | 110.5 FPS | 83.0 FPS | 9.14 ms |
+| **Complementary Reimagined** (Temporal 75% + FrameGen 2×) | 91.5 eff FPS | — | 12.57 ms |
+| **Bliss v2.1.2 (LPV)** (MetalFX Spatial 75%) | 118.8 FPS | 90.2 FPS | 8.31 ms |
+| **Bliss v2.1.2 (LPV)** (MetalFX Temporal 75%) | 93.3 FPS | 67.8 FPS | 10.82 ms |
+| **Solas Shader V3.10 (VX)** (MetalFX Temporal 75%) | 99.1 FPS | 69.3 FPS | 10.19 ms |
+| **Iridis RT — Metal 4 Hardware Ray Tracing** (MFX Denoiser 67%) | 37.1 FPS | — | 23.11 ms |
+| **Iridis RT — Metal 4 Hardware Ray Tracing** (MFX Denoiser 67% + FrameGen 2×) | 62.0 eff FPS | — | 27.55 ms |
+
+*All three external packs are verified across Overworld, Nether, and The End. Found a pack that fails to compile or renders strangely? Open an [issue on GitHub](https://github.com/Nero2201/rhodium-core-iridis/issues) with your log and pack name!*
 
 ---
 
-## License
+### Requirements & Compatibility
 
-Clean-room implementation released under the **Apache License 2.0**.
+- **Required Mod:** [Rhodium Core](https://modrinth.com/mod/rhodium-core) `0.5.0+`
+- **Hardware:** Apple Silicon Mac (M1 or newer; M3 / M4 Pro recommended for high-res shaders)
+- **OS:** macOS 14.0+ (macOS 26.0+ recommended for Metal 4.0 & Frame Generation 2×)
+- **Minecraft & Loader:** Minecraft **26.4**, Fabric Loader `0.20.1+`, ARM64 **Java 25+**
+- **Incompatible with:** Sodium and Iris *(bundles a clean-room `iridis-iris-api` module for mods using Iris's public v0 API)*
+
+---
+
+### Source & License
+
+Open source under **Apache-2.0**: [github.com/Nero2201/rhodium-core-iridis](https://github.com/Nero2201/rhodium-core-iridis)

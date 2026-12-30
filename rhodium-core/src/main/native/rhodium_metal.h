@@ -133,6 +133,7 @@ void rhodium_set_label(void *handle, const char *label);
 // ---- Buffers ----
 void *rhodium_buffer_create(void *ctx, int64_t size, bool gpu_only);
 void *rhodium_buffer_contents(void *buffer);
+uint64_t rhodium_buffer_gpu_address(void *buffer);
 
 // ---- Textures & Samplers ----
 void *rhodium_texture_create(
@@ -402,6 +403,8 @@ void rhodium_compute_set_pipeline(void *enc, void *pso);
 void rhodium_compute_bind_buffer(void *enc, int32_t slot, void *buffer, int64_t offset);
 void rhodium_compute_bind_texture(void *enc, int32_t slot, void *texture);
 void rhodium_compute_bind_sampler(void *enc, int32_t slot, void *sampler);
+void rhodium_compute_bind_accel(void *enc, int32_t slot, void *accel);
+void rhodium_compute_use_resource(void *enc, void *resource, bool writable);
 void rhodium_compute_set_bytes(void *enc, int32_t slot, const void *data, int32_t len);
 void rhodium_compute_dispatch(
     void *enc,
@@ -413,6 +416,28 @@ void rhodium_compute_dispatch(
     int32_t threads_z
 );
 void rhodium_compute_end(void *enc);
+
+// ---- Hardware Ray Tracing Acceleration Structures (BLAS / TLAS) ----
+void *rhodium_accel_build_blas(
+    void *frame,
+    void *vertex_buf,
+    int64_t vertex_offset,
+    int32_t vertex_stride,
+    int32_t vertex_format,
+    void *index_buf,
+    int64_t index_offset,
+    int32_t index_type,
+    int32_t triangle_count,
+    bool opaque
+);
+void *rhodium_accel_build_tlas(
+    void *frame,
+    void *const *blas_handles,
+    const float *transforms_12,
+    const uint32_t *masks,
+    const uint32_t *user_ids,
+    int32_t instance_count
+);
 
 // ---- Surface, ProMotion Timing & Present ----
 void rhodium_layer_setup(void *ctx, void *ca_metal_layer);
@@ -486,6 +511,43 @@ bool rhodium_mfx_framegen_encode(
     float far_plane,
     float fov_deg,
     float aspect,
+    bool depth_reversed,
+    bool reset
+);
+void *rhodium_mfx_denoised_create(
+    void *ctx,
+    int32_t in_w,
+    int32_t in_h,
+    int32_t out_w,
+    int32_t out_h,
+    int32_t color_fmt,
+    int32_t depth_fmt,
+    int32_t motion_fmt,
+    int32_t diffuse_albedo_fmt,
+    int32_t specular_albedo_fmt,
+    int32_t normal_fmt,
+    int32_t roughness_fmt,
+    int32_t specular_hit_dist_fmt,
+    int32_t reactive_fmt,
+    int32_t out_fmt
+);
+bool rhodium_mfx_denoised_encode(
+    void *frame,
+    void *scaler,
+    void *color_tex,
+    void *depth_tex,
+    void *motion_tex,
+    void *diffuse_albedo_tex,
+    void *specular_albedo_tex,
+    void *normal_tex,
+    void *roughness_tex,
+    void *specular_hit_dist_tex,
+    void *reactive_tex,
+    void *out_tex,
+    const float *world_to_view_16,
+    const float *view_to_clip_16,
+    float jitter_x,
+    float jitter_y,
     bool depth_reversed,
     bool reset
 );
