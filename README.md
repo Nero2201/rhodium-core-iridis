@@ -13,7 +13,7 @@
 <p align="center">
   <a href="https://github.com/Nero2201/rhodium-core-iridis/releases"><img src="https://img.shields.io/github/v/release/Nero2201/rhodium-core-iridis?label=release" alt="Latest Release" /></a>
   <a href="https://github.com/Nero2201/rhodium-core-iridis/actions/workflows/ci.yml"><img src="https://github.com/Nero2201/rhodium-core-iridis/actions/workflows/ci.yml/badge.svg" alt="Build &amp; Verify" /></a>
-  <a href="https://github.com/Nero2201/rhodium-core-iridis/actions/workflows/release.yml"><img src="https://github.com/Nero2201/rhodium-core-iridis/actions/workflows/release.yml/badge.svg" alt="Release" /></a>
+  <a href="https://github.com/Nero2201/rhodium-core-iridis/actions/workflows/release.yml"><img src="https://github.com/Nero2201/rhodium-core-iridis/actions/workflows/release.yml/badge.svg?event=push" alt="Release" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="Apache-2.0 License" /></a>
 </p>
 
